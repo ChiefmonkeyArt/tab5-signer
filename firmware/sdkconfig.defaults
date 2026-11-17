@@ -60,10 +60,8 @@ CONFIG_LV_FONT_MONTSERRAT_48=y
 CONFIG_LV_FONT_DEFAULT_MONTSERRAT_24=y
 CONFIG_LV_USE_QRCODE=y
 
-# Stage 6 (opt-in, burns eFuses): flash encryption, secure boot, NVS encryption
-# CONFIG_SECURE_FLASH_ENC_ENABLED=y
-# CONFIG_SECURE_BOOT=y
-# CONFIG_NVS_ENCRYPTION=y
+# Flash encryption, secure boot and NVS encryption are opt-in (they burn
+# eFuses): see sdkconfig.hardening and docs/HARDENING.md.
 
 # Camera (MIPI-CSI) for QR scanning
 CONFIG_CAMERA_SC202CS=y

@@ -8,6 +8,7 @@ Status: works in the laptop simulator. Not yet tested on real Tab5 hardware.
 | Home | Approve a request | Log in with code |
 |---|---|---|
 | ![home](docs/home.png) | ![approve](docs/approve.png) | ![bunker](docs/bunker.png) |
+| ![quest](docs/quest.png) | ![mesh](docs/mesh.png) | |
 
 ## What works
 
@@ -32,6 +33,11 @@ Status: works in the laptop simulator. Not yet tested on real Tab5 hardware.
   - "Scan Quest's code" logs Quest in with this device (Nostr Connect), so the game asks here before it signs anything.
   - Your score and rank, and the top 10, from the gamestr.io leaderboard (kind 30762, game torii-quest). People you follow get a tick.
   - Read-only: it posts nothing and shares no presence. Only scores signed by the player themselves count.
+- Mesh messaging with no internet, through a Meshtastic radio (Heltec, T-Beam, RAK...) on your Wi-Fi:
+  - Type the radio's address once. Chat on its primary channel and see which radios are in range.
+  - Uses Meshtastic's own network API (port 4403), local network only. Messages are kept in memory, not saved.
+  - Anyone with the channel key can read the channel, so it suits market news and meet-ups, not secrets.
+- Optional hardening: flash encryption, Secure Boot v2, NVS encryption and an eFuse HMAC key. Off by default because it burns eFuses for good; see [docs/HARDENING.md](docs/HARDENING.md).
 
 ## Run the simulator on Linux (Zorin, Ubuntu, Debian)
 
@@ -68,6 +74,7 @@ tests/gui/till_ecash.sh; tests/gui/till_lightning.sh   # till screens, screensho
 tests/dm/run.sh                                   # messages: two Tab5 users and a nostr-tools user, with and without relay AUTH
 tests/gui/dm.sh                                   # messages screens with a nostr-tools user
 tests/quest/run.sh; tests/gui/quest.sh            # Quest leaderboard from a seeded local relay
+tests/mesh/run.sh; tests/gui/mesh.sh              # mesh chat with a pretend Meshtastic radio
 ```
 
 The Cashu tests need a local [Nutshell](https://github.com/cashubtc/nutshell) mint with its fake Lightning backend:
@@ -91,7 +98,8 @@ uv venv -p python3.12 /tmp/nutvenv && uv pip install -p /tmp/nutvenv/bin/python 
 3. Market stall till: Lightning invoices over NWC, Cashu ecash, signed receipts (done, untested on hardware)
 4. Private messages (NIP-17) (done, untested on hardware)
 5. Torii Quest companion (done; logging in needs Quest to offer Nostr Connect)
-6. Mesh messaging, then flash encryption and secure boot
+6. Mesh messaging over Meshtastic, and opt-in hardening (done, untested on hardware)
+7. Next ideas: over-the-air updates (needed before release-mode flash encryption), FIPS mesh transport, group chats
 
 ## Credits
 

@@ -1,0 +1,8 @@
+# Partition table for the hardened build (sdkconfig.hardening). The signed
+# bootloader is bigger, so the table moves to 0xE000 and NVS goes after the app.
+# Name,    Type, SubType, Offset,  Size
+phy_init,  data, phy,     0xF000,  0x1000,
+factory,   app,  factory, 0x10000, 6M,
+nvs,       data, nvs,     ,        0x6000,
+signer,    data, nvs,     ,        0x40000,
+nvs_keys,  data, nvs_keys,,        0x1000, encrypted

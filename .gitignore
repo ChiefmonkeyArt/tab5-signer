@@ -6,3 +6,5 @@ firmware/sdkconfig.old
 node_modules/
 *.png
 !docs/*.png
+firmware/build_hard/
+firmware/*.pem

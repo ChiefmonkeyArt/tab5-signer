@@ -1,0 +1,34 @@
+# Opt-in hardening. NOT used by a normal build. Burns eFuses on first boot,
+# which can never be undone. Read docs/HARDENING.md first.
+#
+#   idf.py -B build_hard -D SDKCONFIG=build_hard/sdkconfig \
+#          -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.hardening" build
+
+# Flash encryption (XTS-AES-256). Development mode still allows re-flashing
+# with `idf.py encrypted-flash`; switch to RELEASE when you are done.
+CONFIG_SECURE_FLASH_ENC_ENABLED=y
+CONFIG_SECURE_FLASH_ENCRYPTION_AES256=y
+CONFIG_SECURE_FLASH_ENCRYPTION_MODE_DEVELOPMENT=y
+
+# NVS encryption with a key derived from an eFuse HMAC key (block KEY4).
+# If that block is empty, the chip makes a random key and burns it on first
+# boot. The signer's device secret uses the same HMAC key, so the nsec vault
+# is tied to this chip.
+CONFIG_NVS_ENCRYPTION=y
+CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC=y
+CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID=4
+
+# Secure Boot v2 (RSA-3072): only firmware signed with your key will run.
+# Make the key with:
+#   espsecure.py generate_signing_key --version 2 --scheme rsa3072 secure_boot_signing_key.pem
+# Keep it offline and backed up: lose it and the device can never be updated.
+CONFIG_SECURE_BOOT=y
+CONFIG_SECURE_BOOT_V2_ENABLED=y
+CONFIG_SECURE_BOOT_V2_RSA_ENABLED=y
+CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=y
+CONFIG_SECURE_BOOT_SIGNING_KEY="secure_boot_signing_key.pem"
+
+
+# The signed bootloader is bigger, so the partition table moves up.
+CONFIG_PARTITION_TABLE_OFFSET=0xE000
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_hard.csv"

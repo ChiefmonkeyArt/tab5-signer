@@ -23,11 +23,12 @@ static std::string nvs_key(const std::string& k) {
 bool NvsStorage::begin() {
     esp_err_t err;
 #if CONFIG_NVS_ENCRYPTION
-    nvs_sec_cfg_t cfg;
-    const esp_partition_t* keys =
-        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS_KEYS, nullptr);
-    err = keys ? nvs_flash_read_security_cfg(keys, &cfg) : ESP_ERR_NOT_FOUND;
-    if (err == ESP_ERR_NVS_KEYS_NOT_INITIALIZED) err = nvs_flash_generate_keys(keys, &cfg);
+    // Same keys as the main NVS partition, from whichever scheme is configured
+    // (eFuse HMAC in sdkconfig.hardening, or the nvs_keys partition).
+    nvs_sec_cfg_t cfg = {};
+    nvs_sec_scheme_t* scheme = nvs_flash_get_default_security_scheme();
+    err = scheme ? nvs_flash_read_security_cfg_v2(scheme, &cfg) : ESP_ERR_NOT_FOUND;
+    if (err != ESP_OK && scheme) err = nvs_flash_generate_keys_v2(scheme, &cfg);
     if (err == ESP_OK) err = nvs_flash_secure_init_partition(PART, &cfg);
     encrypted_ = err == ESP_OK;
 #else
