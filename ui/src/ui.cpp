@@ -20,6 +20,10 @@ static std::mutex post_mu;
 static std::deque<std::function<void()>> posted;
 static bool signer_dirty = false;
 static uint64_t last_touch_ms = 0;
+namespace ui {
+UiServices* services() { return S; }
+void touch() { last_touch_ms = platform_millis(); }
+}  // namespace ui
 
 void ui_post(std::function<void()> fn) {
     std::lock_guard<std::mutex> l(post_mu);
@@ -49,7 +53,7 @@ static void cb_click(lv_event_t* e) {
     }
 }
 static void cb_free(lv_event_t* e) { delete static_cast<Cb*>(lv_event_get_user_data(e)); }
-static void on_click(lv_obj_t* o, std::function<void()> fn) {
+void on_click(lv_obj_t* o, std::function<void()> fn) {
     auto* c = new Cb{std::move(fn)};
     lv_obj_add_event_cb(o, cb_click, LV_EVENT_CLICKED, c);
     lv_obj_add_event_cb(o, cb_free, LV_EVENT_DELETE, c);
@@ -480,6 +484,9 @@ static void show_home() {
     lv_obj_align(status_time, LV_ALIGN_LEFT_MID, 0, 0);
     status_relay = label(bar, "", &lv_font_montserrat_24, MUTED);
     lv_obj_align(status_relay, LV_ALIGN_RIGHT_MID, 0, 0);
+    // Forget the labels when the home screen goes, or a later object at the
+    // same address would get the clock text.
+    lv_obj_add_event_cb(bar, [](lv_event_t*) { status_relay = status_time = nullptr; }, LV_EVENT_DELETE, nullptr);
     update_status();
 
     std::string sn = short_npub(S->signer->user_pubkey());

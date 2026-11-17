@@ -86,3 +86,8 @@ bool ecdh_shared_x(const Key32& sk, const Key32& xonly_peer, Key32& shared_x) {
 }
 
 }  // namespace t5
+
+namespace t5 {
+// Shared, randomised context for other modules (Cashu blinding).
+secp256k1_context* secp_context() { return ctx(); }
+}  // namespace t5

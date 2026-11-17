@@ -18,6 +18,11 @@ Status: works in the laptop simulator. Not yet tested on real Tab5 hardware.
 - Relays use verified TLS (plain ws:// only on your own network)
 - Auto-lock after 5 minutes
 - Camera QR scanning on the Tab5 (quirc decoder, live preview). The simulator takes a pasted code instead.
+- Market stall till: type a price in £, € or $ (or sats), take Lightning by NWC or Cashu ecash, show a signed receipt QR.
+  - Lightning: connect your wallet's Nostr Wallet Connect code. Make it a receive-only connection if your wallet allows it (Alby Hub does); the till only creates and checks invoices.
+  - Ecash: scan the customer's Cashu token. You approve each new mint once. Tokens are swapped at the mint straight away, so a copied token can't be spent twice. "Move to my wallet" shows a QR to sweep it to your phone.
+  - Sales, settings and ecash are stored encrypted with a key from your nsec, so the till only opens when the device is unlocked.
+  - Bitcoin price from mempool.space, refreshed every 5 minutes.
 
 ## Run the simulator on Linux (Zorin, Ubuntu, Debian)
 
@@ -48,6 +53,15 @@ Flash encryption and secure boot are off until stage 6; until then treat the Tab
 ./build/test_core tests/nip44.vectors.json        # crypto, NIP-01/19/44, vault, signer
 (cd tests/e2e && npm install && ./run.sh)         # nostr-tools client logs in both ways
 tests/gui/run.sh                                  # taps through the simulator (needs Xvfb xdotool xclip imagemagick)
+tests/till/run.sh                                 # Cashu receive, recovery and spent checks against a local mint
+tests/till/run_nwc.sh                             # Lightning over NWC with a mock wallet (NIP-44 and NIP-04)
+tests/gui/till_ecash.sh; tests/gui/till_lightning.sh   # till screens, screenshots printed at the end
+```
+
+The Cashu tests need a local [Nutshell](https://github.com/cashubtc/nutshell) mint with its fake Lightning backend:
+
+```bash
+uv venv -p python3.12 /tmp/nutvenv && uv pip install -p /tmp/nutvenv/bin/python cashu "marshmallow<4" "limits<4"
 ```
 
 ## Layout
@@ -62,7 +76,7 @@ tests/gui/run.sh                                  # taps through the simulator (
 
 1. Signer and simulator (done)
 2. Camera QR scanning on the Tab5 (done, untested on hardware)
-3. Market stall till: Lightning invoices over NWC, Cashu ecash, signed receipts
+3. Market stall till: Lightning invoices over NWC, Cashu ecash, signed receipts (done, untested on hardware)
 4. Private messages (NIP-17)
 5. Torii Quest companion
 6. Mesh messaging, then flash encryption and secure boot
@@ -71,6 +85,6 @@ tests/gui/run.sh                                  # taps through the simulator (
 
 Inspired by the [LNbits nsec remote signer](https://github.com/lnbits/nsec-remote-signer) (MIT). Written fresh; this version encrypts the key, removes the default PIN and verifies relay TLS.
 
-Camera drivers (esp_video, esp_cam_sensor, esp_sccb_intf, esp_ipa) are copied from M5Stack's Tab5 firmware and keep their Espressif licences. QR decoding uses [quirc](https://github.com/dlbeer/quirc) (ISC).
+Camera drivers (esp_video, esp_cam_sensor, esp_sccb_intf, esp_ipa) are copied from M5Stack's Tab5 firmware and keep their Espressif licences. QR decoding uses [quirc](https://github.com/dlbeer/quirc) (ISC). Fonts are Montserrat (SIL OFL, `ui/fonts/Montserrat-OFL.txt`), built into the firmware. Bitcoin prices come from [mempool.space](https://mempool.space).
 
 MIT licence.

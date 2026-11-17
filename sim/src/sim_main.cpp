@@ -32,13 +32,13 @@ static void sim_scan_start(lv_obj_t* parent, std::function<void(const std::strin
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_all(parent, 24, 0);
     lv_obj_set_style_pad_row(parent, 20, 0);
-    lv_obj_t* l = ui::label(parent, "Simulator: no camera. Paste the app's nostrconnect:// code.",
+    lv_obj_t* l = ui::label(parent, "Simulator: no camera. Paste the QR code's text from the laptop.",
                             &lv_font_montserrat_24, ui::MUTED);
     lv_obj_set_width(l, LV_PCT(100));
     lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
     scan_ta = lv_textarea_create(parent);
     lv_obj_set_size(scan_ta, LV_PCT(100), 260);
-    lv_textarea_set_placeholder_text(scan_ta, "nostrconnect://...");
+    lv_textarea_set_placeholder_text(scan_ta, "Paste a code here");
     lv_obj_set_style_text_font(scan_ta, &lv_font_montserrat_20, 0);
     lv_obj_set_style_bg_color(scan_ta, ui::CARD2, 0);
     lv_obj_set_style_text_color(scan_ta, ui::TEXT, 0);

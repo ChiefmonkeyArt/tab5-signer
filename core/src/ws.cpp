@@ -1,4 +1,5 @@
 #include "t5/ws.h"
+#include "t5/net.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -82,78 +83,13 @@ bool host_is_local(const std::string& h) {
 }
 
 struct WsClient::Impl {
-    int fd = -1;
-    bool tls = false;
+    NetConn net;
     bool open = false;
-    mbedtls_ssl_context ssl;
-    mbedtls_ssl_config conf;
-    mbedtls_ctr_drbg_context drbg;
-    mbedtls_entropy_context ent;
-    bool tls_init = false;
     std::string rbuf;      // raw bytes received but not yet parsed
     std::string fragment;  // partial message across continuation frames
 
-    static int bio_send(void* ctx, const unsigned char* b, size_t n) {
-        int fd = *static_cast<int*>(ctx);
-        ssize_t r = ::send(fd, b, n, 0);
-        if (r < 0) return (errno == EAGAIN || errno == EWOULDBLOCK) ? MBEDTLS_ERR_SSL_WANT_WRITE : -1;
-        return int(r);
-    }
-    static int bio_recv(void* ctx, unsigned char* b, size_t n) {
-        int fd = *static_cast<int*>(ctx);
-        ssize_t r = ::recv(fd, b, n, 0);
-        if (r < 0) return (errno == EAGAIN || errno == EWOULDBLOCK) ? MBEDTLS_ERR_SSL_WANT_READ : -1;
-        if (r == 0) return MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY;
-        return int(r);
-    }
-
-    bool wait_fd(bool write, int timeout_ms) {
-        fd_set s;
-        FD_ZERO(&s);
-        FD_SET(fd, &s);
-        timeval tv{timeout_ms / 1000, (timeout_ms % 1000) * 1000};
-        return select(fd + 1, write ? nullptr : &s, write ? &s : nullptr, nullptr, &tv) > 0;
-    }
-
-    // Returns bytes written/read, 0 on timeout (read only), -1 on error.
-    int raw_write(const uint8_t* b, size_t n) {
-        size_t off = 0;
-        while (off < n) {
-            int r;
-            if (tls) {
-                r = mbedtls_ssl_write(&ssl, b + off, n - off);
-                if (r == MBEDTLS_ERR_SSL_WANT_WRITE || r == MBEDTLS_ERR_SSL_WANT_READ) {
-                    wait_fd(r == MBEDTLS_ERR_SSL_WANT_WRITE, 1000);
-                    continue;
-                }
-            } else {
-                r = int(::send(fd, b + off, n - off, 0));
-                if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-                    wait_fd(true, 1000);
-                    continue;
-                }
-            }
-            if (r <= 0) return -1;
-            off += size_t(r);
-        }
-        return int(n);
-    }
-
-    int raw_read(uint8_t* b, size_t n, int timeout_ms) {
-        if (tls && mbedtls_ssl_get_bytes_avail(&ssl) == 0 && !wait_fd(false, timeout_ms)) return 0;
-        if (!tls && !wait_fd(false, timeout_ms)) return 0;
-        for (int tries = 0; tries < 50; tries++) {
-            int r = tls ? mbedtls_ssl_read(&ssl, b, n) : int(::recv(fd, b, n, 0));
-            if (tls && (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE)) {
-                if (!wait_fd(r == MBEDTLS_ERR_SSL_WANT_WRITE, timeout_ms)) return 0;
-                continue;
-            }
-            if (!tls && r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 0;
-            if (tls && r == MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) continue;
-            return r > 0 ? r : -1;
-        }
-        return 0;
-    }
+    int raw_write(const uint8_t* b, size_t n) { return net.write_all(b, n) ? int(n) : -1; }
+    int raw_read(uint8_t* b, size_t n, int timeout_ms) { return net.read(b, n, timeout_ms); }
 
     bool send_frame(uint8_t opcode, const uint8_t* data, size_t n) {
         Bytes f;
@@ -178,16 +114,7 @@ struct WsClient::Impl {
     }
 
     void shutdown() {
-        if (tls_init) {
-            if (open) mbedtls_ssl_close_notify(&ssl);
-            mbedtls_ssl_free(&ssl);
-            mbedtls_ssl_config_free(&conf);
-            mbedtls_ctr_drbg_free(&drbg);
-            mbedtls_entropy_free(&ent);
-            tls_init = false;
-        }
-        if (fd >= 0) ::close(fd);
-        fd = -1;
+        net.close();
         open = false;
         rbuf.clear();
         fragment.clear();
@@ -205,75 +132,9 @@ bool WsClient::connect(const std::string& url, int timeout_ms, std::string& err)
     if (!Url::parse(url, u, err)) return false;
     Impl& p = *p_;
 
-    addrinfo hints{}, *res = nullptr;
-    hints.ai_socktype = SOCK_STREAM;
-    hints.ai_family = AF_UNSPEC;
-    std::string port = std::to_string(u.port);
-    if (getaddrinfo(u.host.c_str(), port.c_str(), &hints, &res) != 0 || !res) {
-        err = "could not look up " + u.host;
+    if (!p.net.connect(u.host, u.port, u.tls, timeout_ms, err)) {
+        if (err.find("certificate") != std::string::npos) err = "relay certificate is not trusted";
         return false;
-    }
-    for (addrinfo* a = res; a; a = a->ai_next) {
-        p.fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
-        if (p.fd < 0) continue;
-        int fl = fcntl(p.fd, F_GETFL, 0);
-        fcntl(p.fd, F_SETFL, fl | O_NONBLOCK);
-        int r = ::connect(p.fd, a->ai_addr, a->ai_addrlen);
-        if (r == 0 || (errno == EINPROGRESS && p.wait_fd(true, timeout_ms))) {
-            int e = 0;
-            socklen_t el = sizeof e;
-            getsockopt(p.fd, SOL_SOCKET, SO_ERROR, &e, &el);
-            if (e == 0) break;
-        }
-        ::close(p.fd);
-        p.fd = -1;
-    }
-    freeaddrinfo(res);
-    if (p.fd < 0) {
-        err = "could not connect to " + u.host;
-        return false;
-    }
-    int one = 1;
-    setsockopt(p.fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-
-    p.tls = u.tls;
-    if (u.tls) {
-        mbedtls_ssl_init(&p.ssl);
-        mbedtls_ssl_config_init(&p.conf);
-        mbedtls_ctr_drbg_init(&p.drbg);
-        mbedtls_entropy_init(&p.ent);
-        p.tls_init = true;
-        if (mbedtls_ctr_drbg_seed(&p.drbg, mbedtls_entropy_func, &p.ent, nullptr, 0) != 0 ||
-            mbedtls_ssl_config_defaults(&p.conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
-                                        MBEDTLS_SSL_PRESET_DEFAULT) != 0) {
-            err = "TLS setup failed";
-            close();
-            return false;
-        }
-        mbedtls_ssl_conf_rng(&p.conf, mbedtls_ctr_drbg_random, &p.drbg);
-        mbedtls_ssl_conf_authmode(&p.conf, MBEDTLS_SSL_VERIFY_REQUIRED);
-        if (!platform_tls_configure(&p.conf)) {
-            err = "no trusted certificates available; refusing to connect";
-            close();
-            return false;
-        }
-        if (mbedtls_ssl_setup(&p.ssl, &p.conf) != 0 || mbedtls_ssl_set_hostname(&p.ssl, u.host.c_str()) != 0) {
-            err = "TLS setup failed";
-            close();
-            return false;
-        }
-        mbedtls_ssl_set_bio(&p.ssl, &p.fd, Impl::bio_send, Impl::bio_recv, nullptr);
-        uint64_t deadline = platform_millis() + uint64_t(timeout_ms);
-        int r;
-        while ((r = mbedtls_ssl_handshake(&p.ssl)) != 0) {
-            if ((r != MBEDTLS_ERR_SSL_WANT_READ && r != MBEDTLS_ERR_SSL_WANT_WRITE) || platform_millis() > deadline) {
-                uint32_t flags = mbedtls_ssl_get_verify_result(&p.ssl);
-                err = flags ? "relay certificate is not trusted" : "TLS handshake failed";
-                close();
-                return false;
-            }
-            p.wait_fd(r == MBEDTLS_ERR_SSL_WANT_WRITE, 200);
-        }
     }
 
     Bytes keyb = random_bytes(16);

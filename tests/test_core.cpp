@@ -8,6 +8,7 @@
 #include <sstream>
 
 #include "../sim/src/file_storage.h"
+#include "t5/cashu.h"
 #include "t5/bytes.h"
 #include "t5/event.h"
 #include "t5/keys.h"
@@ -244,6 +245,72 @@ static void test_qr() {
 }
 #endif
 
+
+static std::string unhex_str(const char* h) {
+    Bytes b;
+    from_hex(h, b);
+    return std::string(b.begin(), b.end());
+}
+
+static void test_cashu() {
+    using namespace cashu;
+    const char* h2c[3][2] = {
+        {"0000000000000000000000000000000000000000000000000000000000000000",
+         "024cce997d3b518f739663b757deaec95bcd9473c30a14ac2fd04023a739d1a725"},
+        {"0000000000000000000000000000000000000000000000000000000000000001",
+         "022e7158e11c9506f1aa4248bf531298daa7febd6194f003edcd9b93ade6253acf"},
+        {"0000000000000000000000000000000000000000000000000000000000000002",
+         "026cdbe15362df59cd1dd3c9c11de8aedac2106eca69236ecd9fbe117af897be4f"}};
+    for (auto& v : h2c) {
+        Bytes m, Y;
+        from_hex(v[0], m);
+        CHECK(hash_to_curve(m.data(), m.size(), Y) && to_hex(Y) == v[1]);
+    }
+    const char* bl[2][3] = {
+        {"d341ee4871f1f889041e63cf0d3823c713eea6aff01e80f1719f08f9e5be98f6",
+         "99fce58439fc37412ab3468b73db0569322588f62fb3a49182d67e23d877824a",
+         "033b1a9737a40cc3fd9b6af4b723632b76a67a36782596304612a6c2bfb5197e6d"},
+        {"f1aaf16c2239746f369572c0784d9dd3d032d952c2d992175873fb58fae31a60",
+         "f78476ea7cc9ade20f9e05e58a804cf19533f03ea805ece5fee88c8e2874ba50",
+         "029bdf2d716ee366eddf599ba252786c1033f47e230248a4612a5670ab931f1763"}};
+    for (auto& v : bl) {
+        Bytes B_;
+        CHECK(blind(unhex_str(v[0]), k32(v[1]), B_) && to_hex(B_) == v[2]);
+    }
+    // Unblinding with a mint key k = 1: C_ = B_, K = G, so C = B_ - rG = Y.
+    {
+        Key32 r = k32("99fce58439fc37412ab3468b73db0569322588f62fb3a49182d67e23d877824a");
+        std::string x = unhex_str("d341ee4871f1f889041e63cf0d3823c713eea6aff01e80f1719f08f9e5be98f6");
+        Bytes B_, C, Y, G;
+        from_hex("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798", G);
+        blind(x, r, B_);
+        hash_to_curve(reinterpret_cast<const uint8_t*>(x.data()), x.size(), Y);
+        CHECK(unblind(B_, r, G, C) && C == Y);
+    }
+    Token t;
+    std::string err;
+    CHECK(decode_token("cashuAeyJ0b2tlbiI6W3sibWludCI6Imh0dHBzOi8vODMzMy5zcGFjZTozMzM4IiwicHJvb2ZzIjpbeyJhbW91bnQiOjIsImlkIjoiMDA5YTFmMjkzMjUzZTQxZSIsInNlY3JldCI6IjQwNzkxNWJjMjEyYmU2MWE3N2UzZTZkMmFlYjRjNzI3OTgwYmRhNTFjZDA2YTZhZmMyOWUyODYxNzY4YTc4MzciLCJDIjoiMDJiYzkwOTc5OTdkODFhZmIyY2M3MzQ2YjVlNDM0NWE5MzQ2YmQyYTUwNmViNzk1ODU5OGE3MmYwY2Y4NTE2M2VhIn0seyJhbW91bnQiOjgsImlkIjoiMDA5YTFmMjkzMjUzZTQxZSIsInNlY3JldCI6ImZlMTUxMDkzMTRlNjFkNzc1NmIwZjhlZTBmMjNhNjI0YWNhYTNmNGUwNDJmNjE0MzNjNzI4YzcwNTdiOTMxYmUiLCJDIjoiMDI5ZThlNTA1MGI4OTBhN2Q2YzA5NjhkYjE2YmMxZDVkNWZhMDQwZWExZGUyODRmNmVjNjlkNjEyOTlmNjcxMDU5In1dfV0sInVuaXQiOiJzYXQiLCJtZW1vIjoiVGhhbmsgeW91LiJ9", t, err) && t.mint == "https://8333.space:3338" && t.total() == 10 &&
+          t.memo == "Thank you." && t.proofs[1].C == "029e8e5050b890a7d6c0968db16bc1d5d5fa040ea1de284f6ec69d61299f671059");
+    CHECK(!decode_token("casshuA" + std::string("cashuAeyJ0b2tlbiI6W3sibWludCI6Imh0dHBzOi8vODMzMy5zcGFjZTozMzM4IiwicHJvb2ZzIjpbeyJhbW91bnQiOjIsImlkIjoiMDA5YTFmMjkzMjUzZTQxZSIsInNlY3JldCI6IjQwNzkxNWJjMjEyYmU2MWE3N2UzZTZkMmFlYjRjNzI3OTgwYmRhNTFjZDA2YTZhZmMyOWUyODYxNzY4YTc4MzciLCJDIjoiMDJiYzkwOTc5OTdkODFhZmIyY2M3MzQ2YjVlNDM0NWE5MzQ2YmQyYTUwNmViNzk1ODU5OGE3MmYwY2Y4NTE2M2VhIn0seyJhbW91bnQiOjgsImlkIjoiMDA5YTFmMjkzMjUzZTQxZSIsInNlY3JldCI6ImZlMTUxMDkzMTRlNjFkNzc1NmIwZjhlZTBmMjNhNjI0YWNhYTNmNGUwNDJmNjE0MzNjNzI4YzcwNTdiOTMxYmUiLCJDIjoiMDI5ZThlNTA1MGI4OTBhN2Q2YzA5NjhkYjE2YmMxZDVkNWZhMDQwZWExZGUyODRmNmVjNjlkNjEyOTlmNjcxMDU5In1dfV0sInVuaXQiOiJzYXQiLCJtZW1vIjoiVGhhbmsgeW91LiJ9").substr(6), t, err));
+    CHECK(decode_token("cashu:cashuBpGF0gaJhaUgArSaMTR9YJmFwgaNhYQFhc3hAOWE2ZGJiODQ3YmQyMzJiYTc2ZGIwZGYxOTcyMTZiMjlkM2I4Y2MxNDU1M2NkMjc4MjdmYzFjYzk0MmZlZGI0ZWFjWCEDhhhUP_trhpXfStS6vN6So0qWvc2X3O4NfM-Y1HISZ5JhZGlUaGFuayB5b3VhbXVodHRwOi8vbG9jYWxob3N0OjMzMzhhdWNzYXQ=", t, err) && t.mint == "http://localhost:3338" && t.total() == 1 &&
+          t.proofs[0].id == "00ad268c4d1f5826" && t.memo == "Thank you");
+    std::string enc = encode_token(t), want = "cashuBpGF0gaJhaUgArSaMTR9YJmFwgaNhYQFhc3hAOWE2ZGJiODQ3YmQyMzJiYTc2ZGIwZGYxOTcyMTZiMjlkM2I4Y2MxNDU1M2NkMjc4MjdmYzFjYzk0MmZlZGI0ZWFjWCEDhhhUP_trhpXfStS6vN6So0qWvc2X3O4NfM-Y1HISZ5JhZGlUaGFuayB5b3VhbXVodHRwOi8vbG9jYWxob3N0OjMzMzhhdWNzYXQ=";
+    while (want.back() == '=') want.pop_back();
+    CHECK(enc == want);
+    CHECK(decode_token("cashuBo2F0gqJhaUgA_9SLj17PgGFwgaNhYQFhc3hAYWNjMTI0MzVlN2I4NDg0YzNjZjE4NTAxNDkyMThhZjkwZjcxNmE1MmJmNGE1ZWQzNDdlNDhlY2MxM2Y3NzM4OGFjWCECRFODGd5IXVW-07KaZCvuWHk3WrnnpiDhHki6SCQh88-iYWlIAK0mjE0fWCZhcIKjYWECYXN4QDEzMjNkM2Q0NzA3YTU4YWQyZTIzYWRhNGU5ZjFmNDlmNWE1YjRhYzdiNzA4ZWIwZDYxZjczOGY0ODMwN2U4ZWVhY1ghAjRWqhENhLSsdHrr2Cw7AFrKUL9Ffr1XN6RBT6w659lNo2FhAWFzeEA1NmJjYmNiYjdjYzY0MDZiM2ZhNWQ1N2QyMTc0ZjRlZmY4YjQ0MDJiMTc2OTI2ZDNhNTdkM2MzZGNiYjU5ZDU3YWNYIQJzEpxXGeWZN5qXSmJjY8MzxWyvwObQGr5G1YCCgHicY2FtdWh0dHA6Ly9sb2NhbGhvc3Q6MzMzOGF1Y3NhdA", t, err) && t.total() == 4 && t.proofs.size() == 3 && t.proofs[0].id == "00ffd48b8f5ecf80");
+    Token t2;
+    CHECK(decode_token(encode_token(t), t2, err) && t2.total() == 4 && t2.proofs[2].secret == t.proofs[2].secret);
+    auto sp = split_amount(13);
+    CHECK(sp.size() == 3 && sp[0] == 8 && sp[1] == 4 && sp[2] == 1);
+    CHECK(normalize_mint_url("HTTPS://Mint.Example/Bitcoin/") == "https://mint.example/Bitcoin");
+    PendingSwap ps, ps2;
+    ps.mint = "https://m";
+    ps.keyset_id = "00ad";
+    ps.inputs = t.proofs;
+    ps.outputs.push_back({8, "aa", "bb", "cc"});
+    CHECK(PendingSwap::from_json(ps.to_json(), ps2) && ps2.inputs.size() == 3 && ps2.outputs[0].B_ == "cc");
+}
+
 int main(int argc, char** argv) {
     setenv("T5_QUIET", "1", 1);
     test_nip44(argc > 1 ? argv[1] : "tests/nip44.vectors.json");
@@ -251,6 +318,7 @@ int main(int argc, char** argv) {
     test_event_and_nip19();
     test_vault();
     test_uri();
+    test_cashu();
 #ifdef T5_TEST_QR
     test_qr();
 #endif

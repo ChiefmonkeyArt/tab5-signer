@@ -11,6 +11,13 @@
 #include "t5/storage.h"
 #include "t5/vault.h"
 
+// Montserrat (OFL) with £, € and ≈, falling back to LVGL's built-in fonts for symbols.
+LV_FONT_DECLARE(t5_font_24)
+LV_FONT_DECLARE(t5_font_28)
+LV_FONT_DECLARE(t5_font_32)
+LV_FONT_DECLARE(t5_font_48)
+LV_FONT_DECLARE(t5_font_80)
+
 namespace t5 {
 
 // Extra apps on the home screen (till, messages, Quest, mesh).
@@ -76,6 +83,10 @@ lv_obj_t* label(lv_obj_t* parent, const std::string& text, const lv_font_t* font
 lv_obj_t* button(lv_obj_t* parent, const char* text, lv_color_t bg, std::function<void()> on_click);
 lv_obj_t* qr(lv_obj_t* parent, const std::string& data, int size);
 void toast(const std::string& text);
+void on_click(lv_obj_t* obj, std::function<void()> fn);
+UiServices* services();
+// Counts as a touch for auto-lock (e.g. while waiting for a payment).
+void touch();
 void go_home();
 void show(lv_obj_t* scr);
 // Number pad that edits `value`. `on_change` fires after each key.

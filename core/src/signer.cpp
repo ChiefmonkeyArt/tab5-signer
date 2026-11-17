@@ -473,6 +473,14 @@ bool Signer::sign_local(Event& e) {
     return unlocked_ && e.sign(user_sk_.k);
 }
 
+bool Signer::derive_app_key(const std::string& label, Key32& out) {
+    std::lock_guard<std::recursive_mutex> l(mu_);
+    if (!unlocked_) return false;
+    std::string m = "t5-app-key:" + label;
+    out = hmac_sha256(user_sk_.k.data(), 32, reinterpret_cast<const uint8_t*>(m.data()), m.size());
+    return true;
+}
+
 bool Signer::nip44_encrypt_local(const Key32& peer, const std::string& pt, std::string& out) {
     std::lock_guard<std::recursive_mutex> l(mu_);
     Key32 ck;

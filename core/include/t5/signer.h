@@ -92,6 +92,9 @@ class Signer {
     bool sign_local(Event& e);
     bool nip44_encrypt_local(const Key32& peer, const std::string& pt, std::string& out);
     bool nip44_decrypt_local(const Key32& peer, const std::string& ct, std::string& out);
+    // App storage key derived from the nsec: HMAC-SHA256(nsec, "t5-app-key:" + label).
+    // Lets the till and messenger encrypt their data so it only opens after unlock.
+    bool derive_app_key(const std::string& label, Key32& out);
 
    private:
     void handle(const Event& e);
