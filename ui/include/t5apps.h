@@ -6,9 +6,16 @@
 
 namespace t5 {
 
+struct AppsConfig {
+    // Where this device reads private messages (published as its NIP-17 list).
+    std::vector<std::string> dm_relays = {"wss://nos.lol", "wss://relay.damus.io", "wss://auth.nostr1.com"};
+    // For finding profiles and other people's message relays. Empty = defaults.
+    std::vector<std::string> lookup_relays;
+};
+
 class CompanionApps : public AppHost {
    public:
-    CompanionApps(Storage& st, RelayPool& pool, Signer& signer);
+    CompanionApps(Storage& st, RelayPool& pool, Signer& signer, AppsConfig cfg = {});
     ~CompanionApps() override;
     std::vector<HomeApp> home_apps() override;
     void on_unlock() override;

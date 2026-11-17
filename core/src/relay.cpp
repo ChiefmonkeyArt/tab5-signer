@@ -111,6 +111,11 @@ bool RelayPool::any_connected() const {
     return std::any_of(conns_.begin(), conns_.end(), [](auto& c) { return c->connected.load(); });
 }
 
+size_t RelayPool::connected_count() const {
+    std::lock_guard<std::mutex> l(mu_);
+    return size_t(std::count_if(conns_.begin(), conns_.end(), [](auto& c) { return c->connected.load(); }));
+}
+
 void RelayPool::dispatch(Conn& c, const std::string& msg) {
     Json j = json_parse(msg);
     if (!j || !cJSON_IsArray(j.get())) return;
@@ -136,11 +141,24 @@ void RelayPool::dispatch(Conn& c, const std::string& msg) {
         const cJSON* m = cJSON_GetArrayItem(j.get(), type == "NOTICE" ? 1 : 2);
         T5LOG("relay", "%s %s: %s", c.url.c_str(), type.c_str(), cJSON_IsString(m) ? m->valuestring : "");
     } else if (type == "OK") {
+        const cJSON* id = cJSON_GetArrayItem(j.get(), 1);
         const cJSON* ok = cJSON_GetArrayItem(j.get(), 2);
-        if (cJSON_IsFalse(ok)) {
-            const cJSON* m = cJSON_GetArrayItem(j.get(), 3);
-            T5LOG("relay", "%s rejected event: %s", c.url.c_str(), cJSON_IsString(m) ? m->valuestring : "");
-        }
+        const cJSON* m = cJSON_GetArrayItem(j.get(), 3);
+        std::string msg = cJSON_IsString(m) ? m->valuestring : "";
+        if (cJSON_IsFalse(ok)) T5LOG("relay", "%s rejected event: %s", c.url.c_str(), msg.c_str());
+        if (on_ok_ && cJSON_IsString(id)) on_ok_(c.url, id->valuestring, cJSON_IsTrue(ok), msg);
+    } else if (type == "EOSE") {
+        const cJSON* sid = cJSON_GetArrayItem(j.get(), 1);
+        if (on_eose_ && cJSON_IsString(sid)) on_eose_(c.url, sid->valuestring);
+    } else if (type == "AUTH") {
+        const cJSON* ch = cJSON_GetArrayItem(j.get(), 1);
+        Event a;
+        if (!on_auth_ || !cJSON_IsString(ch) || !on_auth_(c.url, ch->valuestring, a)) return;
+        // Authenticate, then ask again for anything the relay refused before.
+        std::lock_guard<std::mutex> l(mu_);
+        std::lock_guard<std::mutex> l2(c.mu);
+        c.outbox.push_front("[\"AUTH\"," + a.to_json() + "]");
+        for (auto& s : subs_) c.outbox.push_back(req_msg(s.first, s.second));
     }
 }
 

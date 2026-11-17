@@ -72,6 +72,7 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
+    bool custom_relays = !relays.empty();
     if (relays.empty()) relays = {"wss://relay.nsec.app", "wss://nos.lol"};
     if (scale < 0.3f || scale > 2.f) scale = 0.625f;
 
@@ -82,7 +83,9 @@ int main(int argc, char** argv) {
     SignerConfig cfg;
     cfg.relays = relays;
     Signer signer(st, pool, cfg);
-    CompanionApps apps(st, pool, signer);
+    AppsConfig acfg;
+    if (custom_relays) acfg.dm_relays = acfg.lookup_relays = relays;  // e.g. a local test relay
+    CompanionApps apps(st, pool, signer, acfg);
 
     lv_init();
     lv_display_t* disp = lv_sdl_window_create(720, 1280);
@@ -93,7 +96,10 @@ int main(int argc, char** argv) {
     SDL_SetEventFilter(drop_resize, nullptr);
     SDL_SetWindowSize(w, int(720 * scale), int(1280 * scale));
     lv_sdl_mouse_create();
-    lv_sdl_keyboard_create();
+    // Laptop keyboard types into whichever text box was tapped last.
+    lv_group_t* keys = lv_group_create();
+    lv_group_set_default(keys);
+    lv_indev_set_group(lv_sdl_keyboard_create(), keys);
     lv_sdl_mousewheel_create();
 
     UiServices svc;

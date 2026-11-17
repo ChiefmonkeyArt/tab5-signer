@@ -1,6 +1,8 @@
 // Companion apps. Each app lives in its own file; this wires them to the home screen.
 #include "t5apps.h"
 
+#include "dm_ui.h"
+#include "t5/dm.h"
 #include "t5/till.h"
 #include "till_ui.h"
 
@@ -10,7 +12,9 @@ struct CompanionApps::Impl {
     Storage& st;
     RelayPool& pool;
     Signer& signer;
+    AppsConfig cfg;
     Till till{st, signer};
+    Messenger msgs{st, signer};
 };
 
 static void coming_soon(const char* title, const char* text) {
@@ -24,18 +28,26 @@ static void coming_soon(const char* title, const char* text) {
     ui::show(s);
 }
 
-CompanionApps::CompanionApps(Storage& st, RelayPool& pool, Signer& signer) : d_(new Impl{st, pool, signer}) {}
+CompanionApps::CompanionApps(Storage& st, RelayPool& pool, Signer& signer, AppsConfig cfg)
+    : d_(new Impl{st, pool, signer, std::move(cfg)}) {
+    dm_attach(d_->msgs);
+}
 CompanionApps::~CompanionApps() = default;
 void CompanionApps::on_unlock() {
     std::string err;
     d_->till.open(err);
+    d_->msgs.open(d_->cfg.dm_relays, err, d_->cfg.lookup_relays);
 }
-void CompanionApps::on_lock() { d_->till.close(); }
+void CompanionApps::on_lock() {
+    d_->msgs.close();
+    d_->till.close();
+}
 
 std::vector<HomeApp> CompanionApps::home_apps() {
     return {
         {"Till", LV_SYMBOL_SHUFFLE, lv_color_hex(0xF7931A), [this] { till_show(d_->till); }, nullptr},
-        {"Messages", LV_SYMBOL_ENVELOPE, lv_color_hex(0x0A84FF), [] { coming_soon("Messages", "Private Nostr messages. Coming next."); }, nullptr},
+        {"Messages", LV_SYMBOL_ENVELOPE, lv_color_hex(0x0A84FF), [this] { dm_show(d_->msgs); },
+         [this] { return d_->msgs.unread_total(); }},
         {"Quest", LV_SYMBOL_HOME, lv_color_hex(0x8E44AD), [] { coming_soon("Quest", "Torii Quest companion. Coming next."); }, nullptr},
         {"Mesh", LV_SYMBOL_GPS, lv_color_hex(0x16A085), [] { coming_soon("Mesh", "Offline mesh messaging. Coming next."); }, nullptr},
     };

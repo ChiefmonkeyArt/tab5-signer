@@ -96,7 +96,7 @@ cJSON* Event::to_cjson() const {
         cJSON_AddItemToArray(t, a);
     }
     cJSON_AddStringToObject(o, "content", content.c_str());
-    cJSON_AddStringToObject(o, "sig", sig.c_str());
+    if (!sig.empty()) cJSON_AddStringToObject(o, "sig", sig.c_str());  // rumors (NIP-59) have none
     return o;
 }
 

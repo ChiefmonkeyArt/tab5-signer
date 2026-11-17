@@ -23,6 +23,11 @@ Status: works in the laptop simulator. Not yet tested on real Tab5 hardware.
   - Ecash: scan the customer's Cashu token. You approve each new mint once. Tokens are swapped at the mint straight away, so a copied token can't be spent twice. "Move to my wallet" shows a QR to sweep it to your phone.
   - Sales, settings and ecash are stored encrypted with a key from your nsec, so the till only opens when the device is unlocked.
   - Bitcoin price from mempool.space, refreshed every 5 minutes.
+- Private messages (NIP-17), the same kind 0xchat, Amethyst and Coracle use. Messages are sealed and gift-wrapped, so relays see neither who is talking nor what is said.
+  - Start a chat by scanning someone's npub QR; "Show my code" shows yours.
+  - "Publish" posts the device's message relays (kind 10050) so other apps know where to send. It is a public list of relays, nothing more.
+  - Logs in to relays that ask (NIP-42), stores chats encrypted with a key from your nsec, and keeps a copy of what you send for your other devices.
+  - One-to-one chats only for now; emoji show as boxes (the bundled font has Latin letters, £ and €, but no emoji).
 
 ## Run the simulator on Linux (Zorin, Ubuntu, Debian)
 
@@ -33,7 +38,7 @@ cmake -S . -B build -G Ninja && ninja -C build && ./build/sim/t5sim
 ```
 
 Keys are kept in `~/.tab5-signer-sim`. Use `--data DIR` for a separate test identity and `--relay wss://...` to choose relays.
-The simulator has no camera, so "Scan the app's code" takes a pasted nostrconnect:// code (one tap pastes from the laptop clipboard).
+The simulator has no camera, so scan screens take a pasted code instead (one tap pastes from the laptop clipboard). Tap a text box and the laptop keyboard types into it.
 
 ## Build and flash the Tab5 firmware
 
@@ -56,6 +61,8 @@ tests/gui/run.sh                                  # taps through the simulator (
 tests/till/run.sh                                 # Cashu receive, recovery and spent checks against a local mint
 tests/till/run_nwc.sh                             # Lightning over NWC with a mock wallet (NIP-44 and NIP-04)
 tests/gui/till_ecash.sh; tests/gui/till_lightning.sh   # till screens, screenshots printed at the end
+tests/dm/run.sh                                   # messages: two Tab5 users and a nostr-tools user, with and without relay AUTH
+tests/gui/dm.sh                                   # messages screens with a nostr-tools user
 ```
 
 The Cashu tests need a local [Nutshell](https://github.com/cashubtc/nutshell) mint with its fake Lightning backend:
@@ -77,7 +84,7 @@ uv venv -p python3.12 /tmp/nutvenv && uv pip install -p /tmp/nutvenv/bin/python 
 1. Signer and simulator (done)
 2. Camera QR scanning on the Tab5 (done, untested on hardware)
 3. Market stall till: Lightning invoices over NWC, Cashu ecash, signed receipts (done, untested on hardware)
-4. Private messages (NIP-17)
+4. Private messages (NIP-17) (done, untested on hardware)
 5. Torii Quest companion
 6. Mesh messaging, then flash encryption and secure boot
 
