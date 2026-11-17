@@ -154,7 +154,7 @@ void RelayPool::run(std::shared_ptr<Conn> c) {
                 std::lock_guard<std::mutex> l(c->mu);
                 c->last_error = err;
             }
-            T5LOG("relay", "%s: %s (retry in %us)", c->url.c_str(), err.c_str(), backoff / 1000);
+            T5LOG("relay", "%s: %s (retry in %us)", c->url.c_str(), err.c_str(), unsigned(backoff / 1000));
             for (uint32_t w = 0; w < backoff && !c->stop; w += 100) platform_sleep_ms(100);
             backoff = std::min<uint32_t>(backoff * 2, 60000);
             continue;

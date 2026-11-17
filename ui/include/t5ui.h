@@ -3,6 +3,7 @@
 #pragma once
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "lvgl.h"
 #include "t5/relay.h"
@@ -29,6 +30,12 @@ class AppHost {
     virtual void on_lock() {}
 };
 
+struct WifiNetwork {
+    std::string ssid;
+    int rssi = 0;
+    bool secure = true;
+};
+
 struct UiServices {
     Storage* storage = nullptr;
     Vault* vault = nullptr;
@@ -40,6 +47,11 @@ struct UiServices {
     // `on_code` must be called on the UI thread (use ui_post).
     std::function<void(lv_obj_t* parent, std::function<void(const std::string&)> on_code)> scan_start;
     std::function<void()> scan_stop;
+
+    // Wi-Fi (null in the simulator, which uses the laptop's network).
+    std::function<std::vector<WifiNetwork>()> wifi_scan;  // may block a few seconds
+    std::function<void(const std::string& ssid, const std::string& pass)> wifi_connect;
+    std::function<std::string()> wifi_status;  // one line, e.g. "Connected to Stall"
 
     // Called after the vault is wiped (the firmware reboots).
     std::function<void()> on_wiped;

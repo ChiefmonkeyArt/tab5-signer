@@ -1,0 +1,107 @@
+// Wi-Fi through the Tab5's ESP32-C6 (ESP-Hosted + esp_wifi_remote).
+#include "wifi.h"
+
+#include <esp_event.h>
+#include <esp_log.h>
+#include <esp_netif.h>
+#include <esp_netif_sntp.h>
+#include <esp_wifi.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <mutex>
+
+namespace t5 {
+
+static const char* TAG = "wifi";
+static Storage* st_ = nullptr;
+static std::mutex mu;
+static std::string ssid_now;
+static std::atomic<bool> connected{false};
+static bool sntp_started = false;
+
+static void fill(uint8_t* dst, size_t cap, const std::string& v) {
+    std::memcpy(dst, v.data(), std::min(cap, v.size()));
+}
+
+static void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+        esp_wifi_connect();
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        connected = false;
+        esp_wifi_connect();  // keep trying; the driver backs off
+    } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        connected = true;
+        ESP_LOGI(TAG, "online");
+        if (!sntp_started) {
+            esp_sntp_config_t c = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+            esp_netif_sntp_init(&c);
+            sntp_started = true;
+        }
+    }
+}
+
+void wifi_start(Storage& st) {
+    st_ = &st;
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    esp_netif_create_default_wifi_sta();
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+    esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, nullptr);
+    esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, nullptr);
+    esp_wifi_set_mode(WIFI_MODE_STA);
+    std::string ssid, pass;
+    if (st.get_str("wifi.ssid", ssid) && st.get_str("wifi.pass", pass)) {
+        wifi_config_t wc = {};
+        fill(wc.sta.ssid, sizeof wc.sta.ssid, ssid);
+        fill(wc.sta.password, sizeof wc.sta.password, pass);
+        esp_wifi_set_config(WIFI_IF_STA, &wc);
+        std::lock_guard<std::mutex> l(mu);
+        ssid_now = ssid;
+    }
+    esp_wifi_start();
+}
+
+std::vector<WifiNetwork> wifi_scan() {
+    std::vector<WifiNetwork> out;
+    wifi_scan_config_t sc = {};
+    if (esp_wifi_scan_start(&sc, true) != ESP_OK) return out;
+    uint16_t n = 20;
+    wifi_ap_record_t recs[20];
+    esp_wifi_scan_get_ap_records(&n, recs);
+    for (uint16_t i = 0; i < n; i++) {
+        std::string s(reinterpret_cast<char*>(recs[i].ssid));
+        if (s.empty()) continue;
+        if (std::any_of(out.begin(), out.end(), [&](const WifiNetwork& w) { return w.ssid == s; })) continue;
+        out.push_back({s, recs[i].rssi, recs[i].authmode != WIFI_AUTH_OPEN});
+    }
+    return out;
+}
+
+void wifi_connect(const std::string& ssid, const std::string& pass) {
+    wifi_config_t wc = {};
+    fill(wc.sta.ssid, sizeof wc.sta.ssid, ssid);
+    fill(wc.sta.password, sizeof wc.sta.password, pass);
+    esp_wifi_disconnect();
+    esp_wifi_set_config(WIFI_IF_STA, &wc);
+    esp_wifi_connect();
+    std::memset(&wc, 0, sizeof wc);
+    if (st_) {
+        st_->put_str("wifi.ssid", ssid);
+        st_->put_str("wifi.pass", pass);
+    }
+    std::lock_guard<std::mutex> l(mu);
+    ssid_now = ssid;
+}
+
+std::string wifi_status() {
+    std::lock_guard<std::mutex> l(mu);
+    if (connected) return "Connected to " + ssid_now;
+    if (!ssid_now.empty()) return "Joining " + ssid_now + "...";
+    return "Not connected";
+}
+
+}  // namespace t5

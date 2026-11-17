@@ -760,6 +760,81 @@ static void refresh_approval() {
     }
 }
 
+// ---------------------------------------------------------------- Wi-Fi
+
+static void show_wifi();
+
+static void show_wifi_password(const std::string& ssid) {
+    lv_obj_t* s = screen();
+    header(s, "Wi-Fi password", [] { show_wifi(); });
+    lv_obj_t* c = content(s);
+    label(c, ssid, &lv_font_montserrat_32, TEXT);
+    lv_obj_t* ta = lv_textarea_create(c);
+    lv_obj_set_width(ta, LV_PCT(100));
+    lv_textarea_set_one_line(ta, true);
+    lv_textarea_set_password_mode(ta, true);
+    lv_textarea_set_placeholder_text(ta, "Password");
+    lv_obj_set_style_bg_color(ta, CARD, 0);
+    lv_obj_set_style_text_color(ta, TEXT, 0);
+    lv_obj_set_style_border_width(ta, 0, 0);
+    lv_obj_set_style_radius(ta, 20, 0);
+    button(c, "Join", ACCENT, [ta, ssid] {
+        std::string pw = lv_textarea_get_text(ta);
+        S->wifi_connect(ssid, pw);
+        if (!pw.empty()) secure_zero(&pw[0], pw.size());
+        lv_textarea_set_text(ta, "");
+        toast("Joining " + ssid);
+        show_wifi();
+    });
+    lv_obj_t* kb = lv_keyboard_create(s);
+    lv_keyboard_set_textarea(kb, ta);
+    lv_obj_set_size(kb, LV_PCT(100), 480);
+    lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, 0);
+    show(s);
+}
+
+static void show_wifi() {
+    lv_obj_t* s = screen();
+    header(s, "Wi-Fi", [] { show_settings(); });
+    lv_obj_t* c = content(s);
+    lv_obj_t* st = card(c);
+    label(st, S->wifi_status ? S->wifi_status() : "Using the laptop's network", &lv_font_montserrat_28, TEXT);
+    if (!S->wifi_scan) {
+        show(s);
+        return;
+    }
+    lv_obj_t* list = card(c);
+    label(list, "Networks", &lv_font_montserrat_28, TEXT);
+    lv_obj_t* hint = label(list, "Searching...", &lv_font_montserrat_24, MUTED);
+    show(s);
+    lv_refr_now(nullptr);
+    auto nets = S->wifi_scan();
+    lv_label_set_text(hint, nets.empty() ? "No networks found." : "");
+    if (!nets.empty()) lv_obj_add_flag(hint, LV_OBJ_FLAG_HIDDEN);
+    for (auto& n : nets) {
+        lv_obj_t* row = lv_button_create(list);
+        lv_obj_set_size(row, LV_PCT(100), 90);
+        lv_obj_set_style_bg_color(row, CARD2, 0);
+        lv_obj_set_style_radius(row, 20, 0);
+        lv_obj_set_style_shadow_width(row, 0, 0);
+        lv_obj_t* l = label(row, n.ssid, &lv_font_montserrat_28, TEXT);
+        lv_obj_align(l, LV_ALIGN_LEFT_MID, 8, 0);
+        lv_obj_t* r = label(row, n.secure ? LV_SYMBOL_EYE_CLOSE " " LV_SYMBOL_WIFI : LV_SYMBOL_WIFI,
+                            &lv_font_montserrat_24, n.rssi > -65 ? GOOD : MUTED);
+        lv_obj_align(r, LV_ALIGN_RIGHT_MID, -8, 0);
+        std::string ssid = n.ssid;
+        bool secure = n.secure;
+        ui::on_click(row, [ssid, secure] {
+            if (secure) show_wifi_password(ssid);
+            else {
+                S->wifi_connect(ssid, "");
+                toast("Joining " + ssid);
+            }
+        });
+    }
+    button(c, "Search again", CARD2, [] { show_wifi(); });
+}
+
 // ---------------------------------------------------------------- settings
 
 static void show_about() {
@@ -788,6 +863,7 @@ static void show_settings() {
         lv_obj_set_width(l, LV_PCT(100));
         lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
     }
+    button(c, LV_SYMBOL_WIFI "  Wi-Fi", CARD2, [] { show_wifi(); });
     button(c, "My public key", CARD2, [] { show_about(); });
     button(c, "Change PIN", CARD2, [] { show_pin(PIN_CHANGE_OLD); });
     lv_obj_t* w = card(c);

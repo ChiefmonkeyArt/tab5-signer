@@ -29,6 +29,18 @@ cmake -S . -B build -G Ninja && ninja -C build && ./build/sim/t5sim
 Keys are kept in `~/.tab5-signer-sim`. Use `--data DIR` for a separate test identity and `--relay wss://...` to choose relays.
 The simulator has no camera, so "Scan the app's code" takes a pasted nostrconnect:// code (one tap pastes from the laptop clipboard).
 
+## Build and flash the Tab5 firmware
+
+Needs ESP-IDF 5.5 ([install guide](https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/get-started/linux-macos-setup.html)). Plug the Tab5 into USB-C, then:
+
+```bash
+cd firmware && . ~/esp/esp-idf/export.sh && idf.py set-target esp32p4 build flash monitor
+```
+
+First boot: create or import a key, choose a PIN, then Settings > Wi-Fi.
+The display and Wi-Fi drivers come from M5Stack's own Tab5 firmware (MIT), so all three panel types (ILI9881C, ST7123, ST7121) are handled.
+Flash encryption and secure boot are off until stage 6; until then treat the Tab5 as a test device.
+
 ## Tests
 
 ```bash
