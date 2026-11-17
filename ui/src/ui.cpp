@@ -262,7 +262,7 @@ static void show_welcome() {
     lv_obj_set_flex_align(c, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_t* logo = label(c, LV_SYMBOL_EYE_CLOSE, &lv_font_montserrat_48, ACCENT);
     (void)logo;
-    label(c, "Tab5 Signer", &lv_font_montserrat_48, TEXT);
+    label(c, "Torii Companion", &lv_font_montserrat_48, TEXT);
     lv_obj_t* sub = label(c, "Your Nostr key stays on this device.\nApps ask, you tap to approve.",
                           &lv_font_montserrat_24, MUTED);
     lv_obj_set_style_text_align(sub, LV_TEXT_ALIGN_CENTER, 0);
@@ -894,7 +894,7 @@ static void show_settings() {
             toast("Key wiped");
         },
         LV_EVENT_LONG_PRESSED, nullptr);
-    lv_obj_t* v = label(c, "Tab5 Signer 0.1 on " + S->device_label, &lv_font_montserrat_20, MUTED);
+    lv_obj_t* v = label(c, "Torii Companion 0.1 on " + S->device_label, &lv_font_montserrat_20, MUTED);
     (void)v;
     show(s);
 }

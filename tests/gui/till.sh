@@ -9,7 +9,7 @@ Xvfb $DISPLAY -screen 0 1000x1000x24 >/dev/null 2>&1 &
 sleep 1
 SDL_RENDER_DRIVER=software "$ROOT/build/sim/t5sim" --data "$OUT/data" --relay ws://127.0.0.1:1 >"$OUT/sim.log" 2>&1 &
 sleep 1.5
-xdotool search --sync --name "Tab5" windowmove 0 0
+xdotool search --sync --name "Torii Companion" windowmove 0 0
 sleep 0.5
 tap() { xdotool mousemove $(($1 * 5 / 8)) $(($2 * 5 / 8)) click 1; sleep "${3:-0.6}"; }
 shot() { import -window root -crop 450x800+0+0 "$OUT/$1.png"; }

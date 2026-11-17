@@ -15,7 +15,7 @@ node "$ROOT/tests/e2e/relay.mjs" $PORT >"$OUT/relay.log" 2>&1 &
 sleep 1
 SDL_RENDER_DRIVER=software "$ROOT/build/sim/t5sim" --data "$OUT/data" --relay ws://127.0.0.1:$PORT >"$OUT/sim.log" 2>&1 &
 sleep 1.5
-xdotool search --sync --name "Tab5" windowmove 0 0
+xdotool search --sync --name "Torii Companion" windowmove 0 0
 sleep 0.5
 
 tap() { xdotool mousemove $(($1 * 5 / 8)) $(($2 * 5 / 8)) click 1; sleep "${3:-0.6}"; }

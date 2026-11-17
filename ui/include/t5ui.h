@@ -1,6 +1,7 @@
 // Touch interface shared by the laptop simulator and the Tab5 firmware.
 // Designed for the Tab5's 720 x 1280 portrait screen.
 #pragma once
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -20,7 +21,7 @@ LV_FONT_DECLARE(t5_font_80)
 
 namespace t5 {
 
-// Extra apps on the home screen (till, messages, Quest, mesh).
+// Extra apps on the home screen (till, messages, Quest, mesh, clanker).
 struct HomeApp {
     std::string name;
     const char* symbol;  // an LV_SYMBOL_* glyph
@@ -59,6 +60,14 @@ struct UiServices {
     std::function<std::vector<WifiNetwork>()> wifi_scan;  // may block a few seconds
     std::function<void(const std::string& ssid, const std::string& pass)> wifi_connect;
     std::function<std::string()> wifi_status;  // one line, e.g. "Connected to Stall"
+
+    // Microphone and speaker for talking to the clanker (null = none).
+    // mic_start begins recording 16 kHz mono; mic_stop ends it and returns the samples.
+    // play may return before the sound ends; play_stop cuts it short.
+    std::function<bool()> mic_start;
+    std::function<std::vector<int16_t>()> mic_stop;
+    std::function<void(const std::vector<int16_t>& pcm, int rate)> play;
+    std::function<void()> play_stop;
 
     // Called after the vault is wiped (the firmware reboots).
     std::function<void()> on_wiped;

@@ -1,10 +1,11 @@
-// Tab5 Signer firmware entry point.
+// Torii Companion firmware entry point (M5Stack Tab5).
 #include <bsp/m5stack_tab5.h>
 #include <esp_log.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <nvs_flash.h>
 
+#include "audio.h"
 #include "camera.h"
 #include "nvs_storage.h"
 #include "t5/platform.h"
@@ -86,6 +87,10 @@ extern "C" void app_main(void) {
     svc.on_wiped = [] { signer.lock(); };
     svc.scan_start = camera_scan_start;
     svc.scan_stop = camera_scan_stop;
+    svc.mic_start = audio_mic_start;
+    svc.mic_stop = audio_mic_stop;
+    svc.play = audio_play;
+    svc.play_stop = audio_play_stop;
 
     bsp_display_lock(0);
     ui_start(&svc);

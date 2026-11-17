@@ -252,6 +252,15 @@ static std::string lower(std::string s) {
 
 bool http_request(const std::string& method, const std::string& url, const std::string& body,
                   const std::string& content_type, int timeout_ms, HttpResponse& out, std::string& err) {
+    HttpHeaders h;
+    if (!body.empty() || method == "POST")
+        h.push_back({"Content-Type", content_type.empty() ? std::string("application/json") : content_type});
+    return http_request_ex(method, url, body, h, timeout_ms, 1u << 20, out, err);
+}
+
+bool http_request_ex(const std::string& method, const std::string& url, const std::string& body,
+                     const HttpHeaders& headers, int timeout_ms, size_t max_reply, HttpResponse& out,
+                     std::string& err) {
     bool tls;
     std::string host, path;
     int port;
@@ -261,11 +270,20 @@ bool http_request(const std::string& method, const std::string& url, const std::
     std::string hosthdr = host.find(':') != std::string::npos ? "[" + host + "]" : host;
     if ((tls && port != 443) || (!tls && port != 80)) hosthdr += ":" + std::to_string(port);
     std::string req = method + " " + path + " HTTP/1.1\r\nHost: " + hosthdr +
-                      "\r\nUser-Agent: tab5-signer\r\nAccept: application/json\r\nConnection: close\r\n";
-    if (!body.empty() || method == "POST") {
-        req += "Content-Type: " + (content_type.empty() ? std::string("application/json") : content_type) + "\r\n";
-        req += "Content-Length: " + std::to_string(body.size()) + "\r\n";
+                      "\r\nUser-Agent: torii-companion\r\nConnection: close\r\n";
+    bool accept = false;
+    for (auto& kv : headers) {
+        // No header injection: names and values are single lines.
+        if (kv.first.find_first_of("\r\n:") != std::string::npos ||
+            kv.second.find_first_of("\r\n") != std::string::npos) {
+            err = "bad header";
+            return false;
+        }
+        if (lower(kv.first) == "accept") accept = true;
+        req += kv.first + ": " + kv.second + "\r\n";
     }
+    if (!accept) req += "Accept: application/json\r\n";
+    if (!body.empty() || method == "POST") req += "Content-Length: " + std::to_string(body.size()) + "\r\n";
     req += "\r\n" + body;
     if (!c.write_all(reinterpret_cast<const uint8_t*>(req.data()), req.size())) {
         err = "server closed the connection";
@@ -294,7 +312,7 @@ bool http_request(const std::string& method, const std::string& url, const std::
         if (hdr_end != std::string::npos && content_len >= 0 && !chunked &&
             raw.size() >= hdr_end + 4 + size_t(content_len))
             break;
-        if (raw.size() > (1u << 20)) {
+        if (raw.size() > max_reply + 16384) {
             err = "reply too large";
             return false;
         }

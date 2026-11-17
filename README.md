@@ -1,14 +1,16 @@
-# Tab5 Signer
+# Torii Companion
 
-A Nostr signer and market companion for the M5Stack Tab5 (ESP32-P4, 720 x 1280 touchscreen).
+A privacy-first Nostr companion that runs on the M5Stack Tab5 (ESP32-P4, 720 x 1280 touchscreen): signer, market till, messages, Quest, mesh and a voice line to your own AI agent.
 Your nsec stays on the device. Apps such as Torii Quest ask to sign, and you tap Allow or Deny.
+
+Torii Companion is an independent project, not made or endorsed by M5Stack. The repository and the `t5sim`/`t5cli` binaries keep their original names.
 
 Status: works in the laptop simulator. Not yet tested on real Tab5 hardware.
 
 | Home | Approve a request | Log in with code |
 |---|---|---|
 | ![home](docs/home.png) | ![approve](docs/approve.png) | ![bunker](docs/bunker.png) |
-| ![quest](docs/quest.png) | ![mesh](docs/mesh.png) | |
+| ![quest](docs/quest.png) | ![mesh](docs/mesh.png) | ![clanker](docs/clanker.png) |
 
 ## What works
 
@@ -37,6 +39,12 @@ Status: works in the laptop simulator. Not yet tested on real Tab5 hardware.
   - Type the radio's address once. Chat on its primary channel and see which radios are in range.
   - Uses Meshtastic's own network API (port 4403), local network only. Messages are kept in memory, not saved.
   - Anyone with the channel key can read the channel, so it suits market news and meet-ups, not secrets.
+- Talk to your clanker (your own AI agent) by text or voice:
+  - Works with any OpenAI-compatible server: Ollama or llama.cpp at home, LocalAI, speaches, or a hosted API.
+  - Type, or hold "Hold to talk" and speak. Speech goes to the server's Whisper endpoint; replies can be read aloud through its speech endpoint (Piper and others).
+  - Signs in with this device's npub (NIP-98), so no password is stored. A Bearer API key, or nothing on your home network, also work.
+  - `tools/clanker-gateway` is a small Node server for your own box: it lets only your npub in and passes requests to your AI server, so its API key never leaves home.
+  - Settings are stored encrypted with a key from your nsec. The conversation stays in memory only and is gone when the device locks.
 - Optional hardening: flash encryption, Secure Boot v2, NVS encryption and an eFuse HMAC key. Off by default because it burns eFuses for good; see [docs/HARDENING.md](docs/HARDENING.md).
 
 ## Run the simulator on Linux (Zorin, Ubuntu, Debian)
@@ -47,8 +55,21 @@ git clone https://github.com/ChiefmonkeyArt/tab5-signer.git && cd tab5-signer
 cmake -S . -B build -G Ninja && ninja -C build && ./build/sim/t5sim
 ```
 
-Keys are kept in `~/.tab5-signer-sim`. Use `--data DIR` for a separate test identity and `--relay wss://...` to choose relays.
+Keys are kept in `~/.torii-companion-sim` (an existing `~/.tab5-signer-sim` is still used, so old keys keep working). Use `--data DIR` for a separate test identity and `--relay wss://...` to choose relays.
 The simulator has no camera, so scan screens take a pasted code instead (one tap pastes from the laptop clipboard). Tap a text box and the laptop keyboard types into it.
+The clanker uses the laptop microphone and speakers. `--mic-wav FILE` sends a WAV file instead of the mic, and `--speaker-out FILE` also saves each spoken reply.
+
+## Run your clanker gateway
+
+On the machine that runs your AI (for example next to Ollama), with Node 20 or newer:
+
+```bash
+cd tools/clanker-gateway && npm install
+ALLOW=npub1yourdevice UPSTREAM=http://127.0.0.1:11434/v1 PUBLIC_URL=https://ai.example.com/v1 node gateway.mjs
+```
+
+On the Tab5: Clanker > setup, address `https://ai.example.com/v1`, sign in with "This device's npub". The setup screen shows the npub to put in `ALLOW`.
+Put it behind HTTPS (Caddy, a Tailscale or WireGuard address, or plain http on your own network). Speech needs a server with `/audio/transcriptions` and `/audio/speech`, such as [speaches](https://github.com/speaches-ai/speaches) or LocalAI.
 
 ## Build and flash the Tab5 firmware
 
@@ -75,6 +96,7 @@ tests/dm/run.sh                                   # messages: two Tab5 users and
 tests/gui/dm.sh                                   # messages screens with a nostr-tools user
 tests/quest/run.sh; tests/gui/quest.sh            # Quest leaderboard from a seeded local relay
 tests/mesh/run.sh; tests/gui/mesh.sh              # mesh chat with a pretend Meshtastic radio
+tests/clanker/run.sh; tests/gui/clanker.sh        # text and voice with the gateway in mock mode (NIP-98 checked)
 ```
 
 The Cashu tests need a local [Nutshell](https://github.com/cashubtc/nutshell) mint with its fake Lightning backend:
@@ -89,6 +111,7 @@ uv venv -p python3.12 /tmp/nutvenv && uv pip install -p /tmp/nutvenv/bin/python 
 - `ui/` LVGL 9 touch interface, shared too
 - `sim/` laptop simulator (SDL2) and `t5cli`, a no-screen version
 - `firmware/` ESP-IDF project for the Tab5
+- `tools/clanker-gateway/` NIP-98 gateway in front of your AI server
 - `third_party/` libsecp256k1 0.7.1, LVGL 9.2.2, quirc
 
 ## Plan
@@ -99,7 +122,8 @@ uv venv -p python3.12 /tmp/nutvenv && uv pip install -p /tmp/nutvenv/bin/python 
 4. Private messages (NIP-17) (done, untested on hardware)
 5. Torii Quest companion (done; logging in needs Quest to offer Nostr Connect)
 6. Mesh messaging over Meshtastic, and opt-in hardening (done, untested on hardware)
-7. Next ideas: over-the-air updates (needed before release-mode flash encryption), FIPS mesh transport, group chats
+7. Talk to your clanker by text and voice (done, untested on hardware)
+8. Next ideas: over-the-air updates (needed before release-mode flash encryption), FIPS mesh transport, group chats
 
 ## Credits
 
