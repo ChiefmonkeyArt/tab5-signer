@@ -143,7 +143,7 @@ bool WsClient::connect(const std::string& url, int timeout_ms, std::string& err)
     if ((u.tls && u.port != 443) || (!u.tls && u.port != 80)) hosthdr += ":" + std::to_string(u.port);
     std::string req = "GET " + u.path + " HTTP/1.1\r\nHost: " + hosthdr +
                       "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key +
-                      "\r\nSec-WebSocket-Version: 13\r\nUser-Agent: tab5-signer\r\n\r\n";
+                      "\r\nSec-WebSocket-Version: 13\r\nUser-Agent: torii-companion\r\n\r\n";
     if (p.raw_write(reinterpret_cast<const uint8_t*>(req.data()), req.size()) < 0) {
         err = "relay closed the connection";
         close();

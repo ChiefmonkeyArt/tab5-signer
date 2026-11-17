@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace t5 {
 
@@ -35,6 +37,11 @@ struct HttpResponse {
 // method is given. Follows no redirects. Body capped at 1 MB.
 bool http_request(const std::string& method, const std::string& url, const std::string& body,
                   const std::string& content_type, int timeout_ms, HttpResponse& out, std::string& err);
+// Same, with extra request headers (e.g. Authorization) and a custom reply cap.
+using HttpHeaders = std::vector<std::pair<std::string, std::string>>;
+bool http_request_ex(const std::string& method, const std::string& url, const std::string& body,
+                     const HttpHeaders& headers, int timeout_ms, size_t max_reply, HttpResponse& out,
+                     std::string& err);
 inline bool http_get(const std::string& url, int timeout_ms, HttpResponse& out, std::string& err) {
     return http_request("GET", url, "", "", timeout_ms, out, err);
 }

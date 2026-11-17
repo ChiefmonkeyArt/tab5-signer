@@ -48,7 +48,11 @@ static std::string read_pin(const char* prompt) {
 }
 
 int main(int argc, char** argv) {
-    std::string data = std::string(getenv("HOME") ? getenv("HOME") : ".") + "/.tab5-signer-sim";
+    std::string home = getenv("HOME") ? getenv("HOME") : ".";
+    // Keys made before the rename stay where they were.
+    std::string data = home + "/.torii-companion-sim";
+    if (access(data.c_str(), F_OK) != 0 && access((home + "/.tab5-signer-sim").c_str(), F_OK) == 0)
+        data = home + "/.tab5-signer-sim";
     std::string cmd, import_nsec;
     std::vector<std::string> relays;
     bool approve_all = false;

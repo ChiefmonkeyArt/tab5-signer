@@ -1,0 +1,11 @@
+{
+  "name": "clanker-gateway",
+  "version": "0.1.0",
+  "description": "Lets only your Torii Companion's npub talk to your OpenAI-compatible AI server (NIP-98).",
+  "type": "module",
+  "main": "gateway.mjs",
+  "license": "MIT",
+  "dependencies": {
+    "nostr-tools": "^2.26.1"
+  }
+}
