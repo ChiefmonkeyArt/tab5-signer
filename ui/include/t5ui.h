@@ -77,6 +77,8 @@ lv_obj_t* button(lv_obj_t* parent, const char* text, lv_color_t bg, std::functio
 lv_obj_t* qr(lv_obj_t* parent, const std::string& data, int size);
 void toast(const std::string& text);
 void go_home();
+UiServices* services();
+void on_click(lv_obj_t* o, std::function<void()> fn);
 void show(lv_obj_t* scr);
 // Number pad that edits `value`. `on_change` fires after each key.
 lv_obj_t* keypad(lv_obj_t* parent, const char* map[], std::function<void(const char* key)> on_key);

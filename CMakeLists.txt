@@ -50,3 +50,6 @@ if(T5_BUILD_GUI)
   target_link_libraries(test_core lvgl)
   target_compile_definitions(test_core PRIVATE T5_TEST_QR=1)
 endif()
+
+add_executable(t5faketoken sim/src/fake_token.cpp)
+target_link_libraries(t5faketoken t5core)

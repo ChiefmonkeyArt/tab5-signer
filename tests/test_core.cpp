@@ -9,6 +9,9 @@
 
 #include "../sim/src/file_storage.h"
 #include "t5/bytes.h"
+#include "t5/cashu.h"
+#include "t5/nwc.h"
+#include "t5/till.h"
 #include "t5/event.h"
 #include "t5/keys.h"
 #include "t5/kinds.h"
@@ -244,6 +247,117 @@ static void test_qr() {
 }
 #endif
 
+// NUT-00 vectors from github.com/cashubtc/nuts/blob/main/tests/00-tests.md
+static Bytes hx(const std::string& h) {
+    Bytes b;
+    from_hex(h, b);
+    return b;
+}
+static void test_cashu(const std::string& dir) {
+    using namespace cashu;
+    const char* htc[][2] = {
+        {"0000000000000000000000000000000000000000000000000000000000000000", "024cce997d3b518f739663b757deaec95bcd9473c30a14ac2fd04023a739d1a725"},
+        {"0000000000000000000000000000000000000000000000000000000000000001", "022e7158e11c9506f1aa4248bf531298daa7febd6194f003edcd9b93ade6253acf"},
+        {"0000000000000000000000000000000000000000000000000000000000000002", "026cdbe15362df59cd1dd3c9c11de8aedac2106eca69236ecd9fbe117af897be4f"}};
+    for (auto& v : htc) {
+        Bytes m = hx(v[0]), pt;
+        CHECK(hash_to_curve(m.data(), m.size(), pt) && to_hex(pt) == v[1]);
+    }
+    const char* bl[][3] = {
+        {"d341ee4871f1f889041e63cf0d3823c713eea6aff01e80f1719f08f9e5be98f6", "99fce58439fc37412ab3468b73db0569322588f62fb3a49182d67e23d877824a", "033b1a9737a40cc3fd9b6af4b723632b76a67a36782596304612a6c2bfb5197e6d"},
+        {"f1aaf16c2239746f369572c0784d9dd3d032d952c2d992175873fb58fae31a60", "f78476ea7cc9ade20f9e05e58a804cf19533f03ea805ece5fee88c8e2874ba50", "029bdf2d716ee366eddf599ba252786c1033f47e230248a4612a5670ab931f1763"}};
+    for (auto& v : bl) {
+        Bytes x = hx(v[0]), B_;
+        CHECK(blind(x.data(), x.size(), k32(v[1]), B_) && to_hex(B_) == v[2]);
+    }
+    Bytes C_;
+    CHECK(sign_blinded(hx("02a9acc1e48c25eeeb9289b5031cc57da9fe72f3fe2861d264bdc074209b107ba2"),
+                       k32("7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f"), C_) &&
+          to_hex(C_) == "0398bc70ce8184d27ba89834d19f5199c84443c31131e48d3c1214db24247d005d");
+    // Full round trip: unblind(k * (Y + rG)) == k * Y
+    {
+        Key32 k = k32("7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f"), r = generate_seckey().k;
+        std::string secret = "407915bc212be61a77e3e6d2aeb4c727980bda51cd06a6afc29e2861768a7837";
+        Bytes B, Cb, C, Y, kY, K;
+        const uint8_t* sp = reinterpret_cast<const uint8_t*>(secret.data());
+        Key32 one{};
+        one[31] = 1;
+        CHECK(sign_blinded(hx("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"), k, K));  // K = kG
+        CHECK(blind(sp, secret.size(), r, B) && sign_blinded(B, k, Cb) && unblind(Cb, r, K, C));
+        CHECK(hash_to_curve(sp, secret.size(), Y) && sign_blinded(Y, k, kY) && C == kY);
+    }
+    auto s = split_amount(13);
+    CHECK(s.size() == 3 && s[0] == 8 && s[1] == 4 && s[2] == 1);
+
+    std::ifstream f(dir + "/cashu.tokens.txt");
+    std::string v3, v4a, v4b;
+    std::getline(f, v3);
+    std::getline(f, v4a);
+    std::getline(f, v4b);
+    Token t;
+    std::string err;
+    CHECK(decode_token(v3, t, err));
+    CHECK(t.mint == "https://8333.space:3338" && t.total() == 10 && t.proofs.size() == 2 && t.memo == "Thank you.");
+    CHECK(t.proofs[0].id == "009a1f293253e41e");
+    CHECK(decode_token("cashu:" + v4a, t, err));
+    CHECK(t.mint == "http://localhost:3338" && t.total() == 1 && t.memo == "Thank you" &&
+          t.proofs[0].id == "00ad268c4d1f5826" &&
+          t.proofs[0].C == "038618543ffb6b8695df4ad4babcde92a34a96bdcd97dcee0d7ccf98d472126792");
+    std::string enc;
+    CHECK(encode_token_v4(t, enc));
+    std::string v4n = v4a;
+    while (!v4n.empty() && v4n.back() == '=') v4n.pop_back();
+    CHECK(enc == v4n);
+    CHECK(decode_token(v4b, t, err) && t.proofs.size() == 3 && t.total() == 4);
+    CHECK(!decode_token("casshuAeyJ0", t, err));
+    CHECK(!decode_token("cashuBzzzz", t, err));
+    std::string u;
+    CHECK(normalize_mint_url("mint.example.com/", u, err) && u == "https://mint.example.com");
+    CHECK(!normalize_mint_url("http://mint.example.com", u, err));
+    CHECK(normalize_mint_url("http://192.168.1.5:3338", u, err));
+}
+
+static void test_nwc_and_till() {
+    NwcUri n;
+    std::string err;
+    std::string uri = "nostr+walletconnect://b889ff5b1513b641e2a139f661a661364979c5beee91842f8f0ef42ab558e9d4"
+                      "?relay=wss%3A%2F%2Frelay.damus.io&secret=71a8c14c1407c113601079c4302dab36460f0ccd0ad506f1f2dc73b5100e4f3c";
+    CHECK(parse_nwc_uri(uri, n, err) && n.relays.size() == 1 && n.relays[0] == "wss://relay.damus.io");
+    CHECK(!parse_nwc_uri("nostr+walletconnect://abc?relay=wss://x", n, err));
+    CHECK(!parse_nwc_uri("bunker://b889ff5b1513b641e2a139f661a661364979c5beee91842f8f0ef42ab558e9d4", n, err));
+
+    char tmpl[] = "/tmp/t5till.XXXXXX";
+    std::string dir = mkdtemp(tmpl);
+    FileStorage st(dir);
+    RelayPool pool;
+    SignerConfig cfg;
+    Signer sg(st, pool, cfg);
+    VaultSecrets vs;
+    vs.user_sk = generate_seckey();
+    vs.transport_sk = generate_seckey();
+    sg.unlock(vs);
+    Till till(st, sg);
+    CHECK(till.load());
+    CHECK(till.set_nwc_uri(uri));
+    till.trust_mint("https://mint.example.com", true);
+    CHECK(till.add_ecash("https://mint.example.com", {{8, "00aa", "s1", "02aa"}, {2, "00aa", "s2", "02bb"}}));
+    Sale s = till.record(10, 10, "ecash", "https://mint.example.com");
+    Event r;
+    CHECK(Event::from_json(s.receipt, r) && r.verify() && r.kind == 30078 && r.pubkey == to_hex(sg.user_pubkey()));
+    till.unload();
+    CHECK(till.ecash_balance() == 0 && till.nwc_uri().empty());
+    std::string raw;
+    CHECK(st.get_str("till.secure", raw) && raw.find("s1") == std::string::npos);  // encrypted at rest
+    CHECK(till.load());
+    CHECK(till.nwc_uri() == uri && till.ecash_balance() == 10 && till.sales().size() == 1 &&
+          till.trusted_mints().count("https://mint.example.com"));
+    CHECK(till.ecash_token("https://mint.example.com").total() == 10);
+    CHECK(till.drop_ecash("https://mint.example.com") && till.ecash_balance() == 0);
+    sg.lock();
+    Till other(st, sg);
+    CHECK(!other.load());  // locked: nothing can be read
+}
+
 int main(int argc, char** argv) {
     setenv("T5_QUIET", "1", 1);
     test_nip44(argc > 1 ? argv[1] : "tests/nip44.vectors.json");
@@ -251,6 +365,12 @@ int main(int argc, char** argv) {
     test_event_and_nip19();
     test_vault();
     test_uri();
+    {
+        std::string p = argc > 1 ? argv[1] : "tests/nip44.vectors.json";
+        size_t sl = p.rfind('/');
+        test_cashu(sl == std::string::npos ? "." : p.substr(0, sl));
+    }
+    test_nwc_and_till();
 #ifdef T5_TEST_QR
     test_qr();
 #endif

@@ -49,7 +49,7 @@ static void cb_click(lv_event_t* e) {
     }
 }
 static void cb_free(lv_event_t* e) { delete static_cast<Cb*>(lv_event_get_user_data(e)); }
-static void on_click(lv_obj_t* o, std::function<void()> fn) {
+void on_click(lv_obj_t* o, std::function<void()> fn) {
     auto* c = new Cb{std::move(fn)};
     lv_obj_add_event_cb(o, cb_click, LV_EVENT_CLICKED, c);
     lv_obj_add_event_cb(o, cb_free, LV_EVENT_DELETE, c);
@@ -207,6 +207,7 @@ static void show_signer();
 static void show_settings();
 static void refresh_approval();
 void ui::go_home() { show_home(); }
+UiServices* ui::services() { return S; }
 
 enum PinMode { PIN_UNLOCK, PIN_CREATE, PIN_CONFIRM, PIN_CHANGE_OLD, PIN_CHANGE_NEW, PIN_CHANGE_CONFIRM };
 
@@ -483,8 +484,6 @@ static void show_home() {
     update_status();
 
     std::string sn = short_npub(S->signer->user_pubkey());
-    size_t el = sn.find("\xE2\x80\xA6");
-    if (el != std::string::npos) sn.replace(el, 3, "...");
     lv_obj_t* who = label(s, sn, &lv_font_montserrat_24, MUTED);
     lv_obj_align(who, LV_ALIGN_TOP_MID, 0, 90);
 

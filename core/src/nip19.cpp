@@ -113,7 +113,7 @@ bool parse_pubkey(const std::string& s, Key32& pub) {
 
 std::string short_npub(const Key32& pub) {
     std::string n = npub_encode(pub);
-    return n.substr(0, 10) + "\xE2\x80\xA6" + n.substr(n.size() - 6);
+    return n.substr(0, 10) + "..." + n.substr(n.size() - 6);
 }
 
 }  // namespace t5

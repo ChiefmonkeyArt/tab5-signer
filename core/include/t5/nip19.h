@@ -18,7 +18,7 @@ bool nsec_decode(const std::string& s, Key32& sk);
 // Accepts npub1..., or 64-char hex.
 bool parse_pubkey(const std::string& s, Key32& pub);
 
-// Short display form: npub1abcd…wxyz
+// Short display form: npub1abcd...wxyz
 std::string short_npub(const Key32& pub);
 
 }  // namespace t5

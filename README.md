@@ -18,6 +18,26 @@ Status: works in the laptop simulator. Not yet tested on real Tab5 hardware.
 - Relays use verified TLS (plain ws:// only on your own network)
 - Auto-lock after 5 minutes
 - Camera QR scanning on the Tab5 (quirc decoder, live preview). The simulator takes a pasted code instead.
+- Market till: type an amount in sats, take Lightning or Cashu ecash, see today's sales, show a signed receipt QR
+
+## The till
+
+![till screens](docs/till_screens.png)
+
+- Lightning: connect your own wallet once with a Nostr Wallet Connect code (NIP-47, receive-only is enough). The till makes the invoice and shows "Paid" when your wallet sees it. Sats go straight to your wallet.
+- Ecash: scan the customer's Cashu token. The first time a mint is seen you choose whether to trust it. The till swaps the token at the mint at once, so it can't be spent twice. Mint fees are shown.
+- Ecash collected stays on the Tab5, encrypted. Settings > Move to my wallet shows it as one cashuB QR for your phone wallet.
+- Each sale gets a receipt signed with your Nostr key (kind 30078). It is shown as a QR, not published.
+- Sales, wallet code and ecash are stored encrypted to your key (NIP-44), so they're only readable while unlocked.
+
+Try it without real sats:
+
+```bash
+(cd tests/e2e && npm install && node demo-wallet.mjs wss://nos.lol 8)   # prints a fake wallet code; invoices "pay" after 8 s
+./build/t5faketoken https://testnut.cashu.space 2100                     # prints a test ecash token (fake sats)
+```
+
+Limits for now: sats only (no fiat prices); locked (P2PK) ecash is refused; if the Tab5 loses Wi-Fi mid-swap the ecash can be lost (no NUT-09 restore yet); NWC requests use NIP-04 encryption, which every wallet supports.
 
 ## Run the simulator on Linux (Zorin, Ubuntu, Debian)
 
@@ -45,7 +65,7 @@ Flash encryption and secure boot are off until stage 6; until then treat the Tab
 ## Tests
 
 ```bash
-./build/test_core tests/nip44.vectors.json        # crypto, NIP-01/19/44, vault, signer
+./build/test_core tests/nip44.vectors.json        # crypto, NIP-01/19/44, vault, signer, Cashu, till
 (cd tests/e2e && npm install && ./run.sh)         # nostr-tools client logs in both ways
 tests/gui/run.sh                                  # taps through the simulator (needs Xvfb xdotool xclip imagemagick)
 ```
@@ -62,7 +82,7 @@ tests/gui/run.sh                                  # taps through the simulator (
 
 1. Signer and simulator (done)
 2. Camera QR scanning on the Tab5 (done, untested on hardware)
-3. Market stall till: Lightning invoices over NWC, Cashu ecash, signed receipts
+3. Market stall till: Lightning invoices over NWC, Cashu ecash, signed receipts (done, untested on hardware)
 4. Private messages (NIP-17)
 5. Torii Quest companion
 6. Mesh messaging, then flash encryption and secure boot
