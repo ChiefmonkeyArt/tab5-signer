@@ -1,0 +1,208 @@
+#include "t5/relay.h"
+
+#include <algorithm>
+#include <deque>
+
+#include "t5/platform.h"
+#include "t5/ws.h"
+
+namespace t5 {
+
+struct RelayPool::Conn {
+    std::string url;
+    std::atomic<bool> stop{false};
+    std::atomic<bool> connected{false};
+    std::thread th;
+    std::mutex mu;
+    std::deque<std::string> outbox;
+    std::string last_error;
+};
+
+RelayPool::RelayPool() { seen_.resize(512); }
+RelayPool::~RelayPool() { stop(); }
+
+void RelayPool::stop() {
+    std::vector<std::shared_ptr<Conn>> cs;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        cs.swap(conns_);
+    }
+    for (auto& c : cs) c->stop = true;
+    for (auto& c : cs)
+        if (c->th.joinable()) c->th.join();
+}
+
+void RelayPool::set_relays(const std::vector<std::string>& urls) {
+    std::vector<std::shared_ptr<Conn>> drop;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        for (auto it = conns_.begin(); it != conns_.end();) {
+            if (std::find(urls.begin(), urls.end(), (*it)->url) == urls.end()) {
+                (*it)->stop = true;
+                drop.push_back(*it);
+                it = conns_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (auto& u : urls) {
+            bool have = std::any_of(conns_.begin(), conns_.end(), [&](auto& c) { return c->url == u; });
+            if (have) continue;
+            auto c = std::make_shared<Conn>();
+            c->url = u;
+            conns_.push_back(c);
+            c->th = std::thread([this, c] { run(c); });
+        }
+    }
+    for (auto& c : drop)
+        if (c->th.joinable()) c->th.join();
+}
+
+std::vector<std::string> RelayPool::relays() const {
+    std::lock_guard<std::mutex> l(mu_);
+    std::vector<std::string> v;
+    for (auto& c : conns_) v.push_back(c->url);
+    return v;
+}
+
+static std::string req_msg(const std::string& id, const std::string& filter) {
+    return "[\"REQ\"," + json_escape(id) + "," + filter + "]";
+}
+
+void RelayPool::subscribe(const std::string& id, const std::string& filter) {
+    std::lock_guard<std::mutex> l(mu_);
+    subs_[id] = filter;
+    for (auto& c : conns_) {
+        std::lock_guard<std::mutex> l2(c->mu);
+        c->outbox.push_back(req_msg(id, filter));
+    }
+}
+
+void RelayPool::unsubscribe(const std::string& id) {
+    std::lock_guard<std::mutex> l(mu_);
+    subs_.erase(id);
+    for (auto& c : conns_) {
+        std::lock_guard<std::mutex> l2(c->mu);
+        c->outbox.push_back("[\"CLOSE\"," + json_escape(id) + "]");
+    }
+}
+
+void RelayPool::publish(const Event& e) {
+    std::string m = "[\"EVENT\"," + e.to_json() + "]";
+    std::lock_guard<std::mutex> l(mu_);
+    for (auto& c : conns_) {
+        std::lock_guard<std::mutex> l2(c->mu);
+        if (c->outbox.size() < 200) c->outbox.push_back(m);
+    }
+}
+
+std::vector<RelayStatus> RelayPool::status() const {
+    std::lock_guard<std::mutex> l(mu_);
+    std::vector<RelayStatus> v;
+    for (auto& c : conns_) {
+        std::lock_guard<std::mutex> l2(c->mu);
+        v.push_back({c->url, c->connected.load(), c->last_error});
+    }
+    return v;
+}
+
+bool RelayPool::any_connected() const {
+    std::lock_guard<std::mutex> l(mu_);
+    return std::any_of(conns_.begin(), conns_.end(), [](auto& c) { return c->connected.load(); });
+}
+
+void RelayPool::dispatch(Conn& c, const std::string& msg) {
+    Json j = json_parse(msg);
+    if (!j || !cJSON_IsArray(j.get())) return;
+    const cJSON* t = cJSON_GetArrayItem(j.get(), 0);
+    if (!cJSON_IsString(t)) return;
+    std::string type = t->valuestring;
+    if (type == "EVENT") {
+        const cJSON* sid = cJSON_GetArrayItem(j.get(), 1);
+        const cJSON* ev = cJSON_GetArrayItem(j.get(), 2);
+        Event e;
+        if (!cJSON_IsString(sid) || !Event::from_cjson(ev, e)) return;
+        {
+            std::lock_guard<std::mutex> l(seen_mu_);
+            if (std::find(seen_.begin(), seen_.end(), e.id) != seen_.end()) return;
+            seen_[seen_pos_++ % seen_.size()] = e.id;
+        }
+        if (!e.verify()) {
+            T5LOG("relay", "%s: dropped event with bad signature", c.url.c_str());
+            return;
+        }
+        if (on_event_) on_event_(c.url, sid->valuestring, e);
+    } else if (type == "NOTICE" || type == "CLOSED") {
+        const cJSON* m = cJSON_GetArrayItem(j.get(), type == "NOTICE" ? 1 : 2);
+        T5LOG("relay", "%s %s: %s", c.url.c_str(), type.c_str(), cJSON_IsString(m) ? m->valuestring : "");
+    } else if (type == "OK") {
+        const cJSON* ok = cJSON_GetArrayItem(j.get(), 2);
+        if (cJSON_IsFalse(ok)) {
+            const cJSON* m = cJSON_GetArrayItem(j.get(), 3);
+            T5LOG("relay", "%s rejected event: %s", c.url.c_str(), cJSON_IsString(m) ? m->valuestring : "");
+        }
+    }
+}
+
+void RelayPool::run(std::shared_ptr<Conn> c) {
+    WsClient ws;
+    uint32_t backoff = 1000;
+    while (!c->stop) {
+        std::string err;
+        if (!ws.connect(c->url, 10000, err)) {
+            {
+                std::lock_guard<std::mutex> l(c->mu);
+                c->last_error = err;
+            }
+            T5LOG("relay", "%s: %s (retry in %us)", c->url.c_str(), err.c_str(), backoff / 1000);
+            for (uint32_t w = 0; w < backoff && !c->stop; w += 100) platform_sleep_ms(100);
+            backoff = std::min<uint32_t>(backoff * 2, 60000);
+            continue;
+        }
+        backoff = 1000;
+        c->connected = true;
+        {
+            std::lock_guard<std::mutex> l(c->mu);
+            c->last_error.clear();
+            // Replay subscriptions first; drop stale REQ/CLOSE from the outbox.
+            std::deque<std::string> keep;
+            for (auto& m : c->outbox)
+                if (m.rfind("[\"EVENT\"", 0) == 0) keep.push_back(m);
+            c->outbox.swap(keep);
+        }
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            for (auto& s : subs_) ws.send_text(req_msg(s.first, s.second));
+        }
+        T5LOG("relay", "%s: connected", c->url.c_str());
+        uint64_t last_rx = platform_millis();
+        while (!c->stop && ws.is_open()) {
+            for (;;) {
+                std::string m;
+                {
+                    std::lock_guard<std::mutex> l(c->mu);
+                    if (c->outbox.empty()) break;
+                    m = std::move(c->outbox.front());
+                    c->outbox.pop_front();
+                }
+                if (!ws.send_text(m)) break;
+            }
+            std::string in;
+            int r = ws.recv_text(in, 100);
+            if (r == 1) {
+                last_rx = platform_millis();
+                dispatch(*c, in);
+            } else if (r < 0) {
+                break;
+            } else if (platform_millis() - last_rx > 120000) {
+                // Quiet for 2 minutes: reconnect to detect dead links.
+                break;
+            }
+        }
+        ws.close();
+        c->connected = false;
+        if (!c->stop) T5LOG("relay", "%s: disconnected", c->url.c_str());
+    }
+}
+
+}  // namespace t5

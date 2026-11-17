@@ -1,0 +1,44 @@
+# Laptop build: core library, tests and the simulator.
+# The Tab5 firmware build lives in firmware/ (ESP-IDF).
+cmake_minimum_required(VERSION 3.16)
+project(tab5_signer C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo)
+endif()
+
+find_package(PkgConfig REQUIRED)
+find_package(Threads REQUIRED)
+find_library(MBEDTLS mbedtls REQUIRED)
+find_library(MBEDX509 mbedx509 REQUIRED)
+find_library(MBEDCRYPTO mbedcrypto REQUIRED)
+pkg_check_modules(CJSON REQUIRED libcjson)
+
+# libsecp256k1 (vendored, v0.7.1)
+set(SECP ${CMAKE_SOURCE_DIR}/third_party/secp256k1)
+add_library(secp256k1 STATIC ${SECP}/src/secp256k1.c ${SECP}/src/precomputed_ecmult.c
+                             ${SECP}/src/precomputed_ecmult_gen.c)
+target_include_directories(secp256k1 PUBLIC ${SECP}/include)
+target_compile_definitions(secp256k1 PRIVATE ENABLE_MODULE_EXTRAKEYS=1 ENABLE_MODULE_SCHNORRSIG=1
+                           ENABLE_MODULE_ECDH=1 ECMULT_WINDOW_SIZE=15 COMB_BLOCKS=43 COMB_TEETH=6)
+
+file(GLOB CORE_SRC ${CMAKE_SOURCE_DIR}/core/src/*.cpp)
+add_library(t5core STATIC ${CORE_SRC} sim/src/platform_linux.cpp sim/src/file_storage.cpp)
+target_include_directories(t5core PUBLIC core/include ${CJSON_INCLUDE_DIRS})
+target_compile_options(t5core PRIVATE -Wall -Wextra -Wno-unused-parameter)
+target_link_libraries(t5core PUBLIC secp256k1 ${MBEDTLS} ${MBEDX509} ${MBEDCRYPTO} ${CJSON_LIBRARIES}
+                      Threads::Threads)
+
+enable_testing()
+add_executable(test_core tests/test_core.cpp)
+target_link_libraries(test_core t5core)
+add_test(NAME core COMMAND test_core ${CMAKE_SOURCE_DIR}/tests/nip44.vectors.json)
+
+add_executable(t5cli sim/src/cli.cpp)
+target_link_libraries(t5cli t5core)
+
+option(T5_BUILD_GUI "Build the LVGL simulator (needs SDL2)" ON)
+if(T5_BUILD_GUI)
+  add_subdirectory(sim)
+endif()
