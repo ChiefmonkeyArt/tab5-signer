@@ -88,6 +88,7 @@ UiServices* services();
 // Counts as a touch for auto-lock (e.g. while waiting for a payment).
 void touch();
 void go_home();
+void open_login_scan();  // the signer's "scan an app's login code" screen
 void show(lv_obj_t* scr);
 // Number pad that edits `value`. `on_change` fires after each key.
 lv_obj_t* keypad(lv_obj_t* parent, const char* map[], std::function<void(const char* key)> on_key);

@@ -28,6 +28,10 @@ Status: works in the laptop simulator. Not yet tested on real Tab5 hardware.
   - "Publish" posts the device's message relays (kind 10050) so other apps know where to send. It is a public list of relays, nothing more.
   - Logs in to relays that ask (NIP-42), stores chats encrypted with a key from your nsec, and keeps a copy of what you send for your other devices.
   - One-to-one chats only for now; emoji show as boxes (the bundled font has Latin letters, £ and €, but no emoji).
+- Torii Quest companion, beside the game on another screen:
+  - "Scan Quest's code" logs Quest in with this device (Nostr Connect), so the game asks here before it signs anything.
+  - Your score and rank, and the top 10, from the gamestr.io leaderboard (kind 30762, game torii-quest). People you follow get a tick.
+  - Read-only: it posts nothing and shares no presence. Only scores signed by the player themselves count.
 
 ## Run the simulator on Linux (Zorin, Ubuntu, Debian)
 
@@ -63,6 +67,7 @@ tests/till/run_nwc.sh                             # Lightning over NWC with a mo
 tests/gui/till_ecash.sh; tests/gui/till_lightning.sh   # till screens, screenshots printed at the end
 tests/dm/run.sh                                   # messages: two Tab5 users and a nostr-tools user, with and without relay AUTH
 tests/gui/dm.sh                                   # messages screens with a nostr-tools user
+tests/quest/run.sh; tests/gui/quest.sh            # Quest leaderboard from a seeded local relay
 ```
 
 The Cashu tests need a local [Nutshell](https://github.com/cashubtc/nutshell) mint with its fake Lightning backend:
@@ -85,7 +90,7 @@ uv venv -p python3.12 /tmp/nutvenv && uv pip install -p /tmp/nutvenv/bin/python 
 2. Camera QR scanning on the Tab5 (done, untested on hardware)
 3. Market stall till: Lightning invoices over NWC, Cashu ecash, signed receipts (done, untested on hardware)
 4. Private messages (NIP-17) (done, untested on hardware)
-5. Torii Quest companion
+5. Torii Quest companion (done; logging in needs Quest to offer Nostr Connect)
 6. Mesh messaging, then flash encryption and secure boot
 
 ## Credits

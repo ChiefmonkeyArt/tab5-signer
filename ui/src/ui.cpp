@@ -220,8 +220,10 @@ static void show_import() {
     lv_obj_t* s = screen();
     header(s, "Import key", [] { show_welcome(); });
     lv_obj_t* c = content(s);
-    label(c, "Paste or type your nsec. It is encrypted with your PIN and never leaves this device.",
-          &lv_font_montserrat_24, MUTED);
+    lv_obj_t* il = label(c, "Paste or type your nsec. It is encrypted with your PIN and never leaves this device.",
+                         &lv_font_montserrat_24, MUTED);
+    lv_obj_set_width(il, LV_PCT(100));
+    lv_label_set_long_mode(il, LV_LABEL_LONG_WRAP);
     lv_obj_t* ta = lv_textarea_create(c);
     lv_obj_set_width(ta, LV_PCT(100));
     lv_textarea_set_one_line(ta, false);
@@ -592,6 +594,8 @@ static void show_scan() {
     if (S->scan_start) S->scan_start(view, handle_scanned);
     show(s);
 }
+
+void ui::open_login_scan() { show_scan(); }
 
 static void show_client(const std::string& pk) {
     ClientApp app;

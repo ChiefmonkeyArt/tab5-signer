@@ -2,7 +2,9 @@
 #include "t5apps.h"
 
 #include "dm_ui.h"
+#include "quest_ui.h"
 #include "t5/dm.h"
+#include "t5/quest.h"
 #include "t5/till.h"
 #include "till_ui.h"
 
@@ -15,6 +17,7 @@ struct CompanionApps::Impl {
     AppsConfig cfg;
     Till till{st, signer};
     Messenger msgs{st, signer};
+    QuestCompanion quest{cfg.quest};
 };
 
 static void coming_soon(const char* title, const char* text) {
@@ -48,7 +51,7 @@ std::vector<HomeApp> CompanionApps::home_apps() {
         {"Till", LV_SYMBOL_SHUFFLE, lv_color_hex(0xF7931A), [this] { till_show(d_->till); }, nullptr},
         {"Messages", LV_SYMBOL_ENVELOPE, lv_color_hex(0x0A84FF), [this] { dm_show(d_->msgs); },
          [this] { return d_->msgs.unread_total(); }},
-        {"Quest", LV_SYMBOL_HOME, lv_color_hex(0x8E44AD), [] { coming_soon("Quest", "Torii Quest companion. Coming next."); }, nullptr},
+        {"Quest", LV_SYMBOL_HOME, lv_color_hex(0x8E44AD), [this] { quest_show(d_->quest); }, nullptr},
         {"Mesh", LV_SYMBOL_GPS, lv_color_hex(0x16A085), [] { coming_soon("Mesh", "Offline mesh messaging. Coming next."); }, nullptr},
     };
 }

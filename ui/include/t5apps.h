@@ -2,6 +2,7 @@
 #pragma once
 #include <memory>
 
+#include "t5/quest.h"
 #include "t5ui.h"
 
 namespace t5 {
@@ -11,6 +12,8 @@ struct AppsConfig {
     std::vector<std::string> dm_relays = {"wss://nos.lol", "wss://relay.damus.io", "wss://auth.nostr1.com"};
     // For finding profiles and other people's message relays. Empty = defaults.
     std::vector<std::string> lookup_relays;
+    // Torii Quest leaderboard and profile relays.
+    QuestConfig quest;
 };
 
 class CompanionApps : public AppHost {

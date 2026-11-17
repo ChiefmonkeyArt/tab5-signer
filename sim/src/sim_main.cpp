@@ -84,7 +84,10 @@ int main(int argc, char** argv) {
     cfg.relays = relays;
     Signer signer(st, pool, cfg);
     AppsConfig acfg;
-    if (custom_relays) acfg.dm_relays = acfg.lookup_relays = relays;  // e.g. a local test relay
+    if (custom_relays) {  // e.g. a local test relay
+        acfg.dm_relays = acfg.lookup_relays = relays;
+        acfg.quest.score_relays = acfg.quest.profile_relays = relays;
+    }
     CompanionApps apps(st, pool, signer, acfg);
 
     lv_init();
