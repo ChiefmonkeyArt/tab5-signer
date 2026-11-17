@@ -14,6 +14,7 @@
 #include "t5/kinds.h"
 #include "t5/nip19.h"
 #include "t5/nip44.h"
+#include "t5/qr.h"
 #include "t5/uri.h"
 #include "t5/vault.h"
 #include "t5/ws.h"
@@ -210,6 +211,39 @@ static void test_uri() {
     CHECK(base64_decode(base64_encode(reinterpret_cast<const uint8_t*>("abcd"), 4), b) && b.size() == 4);
 }
 
+#ifdef T5_TEST_QR
+#include "lvgl/src/libs/qrcode/qrcodegen.h"
+// Draws a QR code the way a camera might see it (scaled, on a grey page,
+// optionally mirrored) and checks QrReader reads it back.
+static void test_qr() {
+    std::string uri =
+        "nostrconnect://c63b6a3cd54b1736638086ee4c53d403c2a2706fc7bbd5f900ff9d9c0b15312c?relay=wss%3A%2F%2Frelay.nsec.app"
+        "&secret=o3icq8p29o&name=Torii+Quest";
+    std::vector<uint8_t> tmp(qrcodegen_BUFFER_LEN_MAX), qr(qrcodegen_BUFFER_LEN_MAX);
+    CHECK(qrcodegen_encodeText(uri.c_str(), tmp.data(), qr.data(), qrcodegen_Ecc_MEDIUM, 1, 40, qrcodegen_Mask_AUTO, true));
+    int n = qrcodegen_getSize(qr.data());
+    for (int mirror = 0; mirror < 2; mirror++) {
+        const int W = 640, H = 360, scale = 4, ox = 120, oy = 20;
+        std::vector<uint8_t> img(W * H, 170);
+        // RGB565 path: build a colour frame, then convert like the camera code
+        std::vector<uint16_t> rgb(W * 2 * H * 2, 0xC618);
+        for (int y = 0; y < (n + 8) * scale; y++)
+            for (int x = 0; x < (n + 8) * scale; x++) {
+                int mx = x / scale - 4, my = y / scale - 4;
+                if (mirror) mx = n - 1 - mx;
+                bool dark = mx >= 0 && my >= 0 && mx < n && my < n && qrcodegen_getModule(qr.data(), mx, my);
+                uint16_t c = dark ? 0x2104 : 0xFFFF;
+                for (int dy = 0; dy < 2; dy++)
+                    for (int dx = 0; dx < 2; dx++) rgb[(size_t(oy + y) * 2 + dy) * W * 2 + (ox + x) * 2 + dx] = c;
+            }
+        rgb565_to_gray(rgb.data(), W * 2, H * 2, 2, img.data());
+        QrReader r;
+        auto got = r.decode(img.data(), W, H);
+        CHECK(got.size() == 1 && got[0] == uri);
+    }
+}
+#endif
+
 int main(int argc, char** argv) {
     setenv("T5_QUIET", "1", 1);
     test_nip44(argc > 1 ? argv[1] : "tests/nip44.vectors.json");
@@ -217,6 +251,9 @@ int main(int argc, char** argv) {
     test_event_and_nip19();
     test_vault();
     test_uri();
+#ifdef T5_TEST_QR
+    test_qr();
+#endif
     std::printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

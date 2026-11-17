@@ -17,6 +17,7 @@ Status: works in the laptop simulator. Not yet tested on real Tab5 hardware.
 - nsec encrypted with your PIN plus a device secret (AES-256-GCM). No default PIN. 10 wrong tries wipes the key.
 - Relays use verified TLS (plain ws:// only on your own network)
 - Auto-lock after 5 minutes
+- Camera QR scanning on the Tab5 (quirc decoder, live preview). The simulator takes a pasted code instead.
 
 ## Run the simulator on Linux (Zorin, Ubuntu, Debian)
 
@@ -60,7 +61,7 @@ tests/gui/run.sh                                  # taps through the simulator (
 ## Plan
 
 1. Signer and simulator (done)
-2. Camera QR scanning on the Tab5
+2. Camera QR scanning on the Tab5 (done, untested on hardware)
 3. Market stall till: Lightning invoices over NWC, Cashu ecash, signed receipts
 4. Private messages (NIP-17)
 5. Torii Quest companion
@@ -69,5 +70,7 @@ tests/gui/run.sh                                  # taps through the simulator (
 ## Credits
 
 Inspired by the [LNbits nsec remote signer](https://github.com/lnbits/nsec-remote-signer) (MIT). Written fresh; this version encrypts the key, removes the default PIN and verifies relay TLS.
+
+Camera drivers (esp_video, esp_cam_sensor, esp_sccb_intf, esp_ipa) are copied from M5Stack's Tab5 firmware and keep their Espressif licences. QR decoding uses [quirc](https://github.com/dlbeer/quirc) (ISC).
 
 MIT licence.

@@ -5,6 +5,7 @@
 #include <freertos/task.h>
 #include <nvs_flash.h>
 
+#include "camera.h"
 #include "nvs_storage.h"
 #include "t5/platform.h"
 #include "t5apps.h"
@@ -83,7 +84,8 @@ extern "C" void app_main(void) {
     svc.wifi_connect = wifi_connect;
     svc.wifi_status = wifi_status;
     svc.on_wiped = [] { signer.lock(); };
-    // Camera scanning arrives in stage 2.
+    svc.scan_start = camera_scan_start;
+    svc.scan_stop = camera_scan_stop;
 
     bsp_display_lock(0);
     ui_start(&svc);

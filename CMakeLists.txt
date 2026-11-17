@@ -23,11 +23,16 @@ target_include_directories(secp256k1 PUBLIC ${SECP}/include)
 target_compile_definitions(secp256k1 PRIVATE ENABLE_MODULE_EXTRAKEYS=1 ENABLE_MODULE_SCHNORRSIG=1
                            ENABLE_MODULE_ECDH=1 ECMULT_WINDOW_SIZE=15 COMB_BLOCKS=43 COMB_TEETH=6)
 
+# quirc (vendored, ISC) for QR reading
+file(GLOB QUIRC_SRC ${CMAKE_SOURCE_DIR}/third_party/quirc/lib/*.c)
+add_library(quirc STATIC ${QUIRC_SRC})
+target_include_directories(quirc PUBLIC ${CMAKE_SOURCE_DIR}/third_party/quirc/lib)
+
 file(GLOB CORE_SRC ${CMAKE_SOURCE_DIR}/core/src/*.cpp)
 add_library(t5core STATIC ${CORE_SRC} sim/src/platform_linux.cpp sim/src/file_storage.cpp)
 target_include_directories(t5core PUBLIC core/include ${CJSON_INCLUDE_DIRS})
 target_compile_options(t5core PRIVATE -Wall -Wextra -Wno-unused-parameter)
-target_link_libraries(t5core PUBLIC secp256k1 ${MBEDTLS} ${MBEDX509} ${MBEDCRYPTO} ${CJSON_LIBRARIES}
+target_link_libraries(t5core PUBLIC secp256k1 quirc ${MBEDTLS} ${MBEDX509} ${MBEDCRYPTO} ${CJSON_LIBRARIES}
                       Threads::Threads)
 
 enable_testing()
@@ -41,4 +46,7 @@ target_link_libraries(t5cli t5core)
 option(T5_BUILD_GUI "Build the LVGL simulator (needs SDL2)" ON)
 if(T5_BUILD_GUI)
   add_subdirectory(sim)
+  # QR round trip test uses LVGL's QR encoder
+  target_link_libraries(test_core lvgl)
+  target_compile_definitions(test_core PRIVATE T5_TEST_QR=1)
 endif()

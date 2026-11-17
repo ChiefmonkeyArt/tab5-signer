@@ -6,7 +6,7 @@ dependencies:
       require: private
       version: '>=4.1'
     source:
-      registry_url: https://components.espressif.com
+      registry_url: https://components.espressif.com/
       type: service
     version: 0.5.3
   espressif/eppp_link:
@@ -33,6 +33,20 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 1.3.4
+  espressif/esp_h264:
+    component_hash: c32e94b137aef712b5a347bf0c29d59eecfbcdbf62a0b6848810c8ecbe363261
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.4'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32s3
+    - esp32s31
+    - esp32p4
+    version: 1.5.0
   espressif/esp_hosted:
     component_hash: ef6bc803451fab3c3f9a679bbc1c48fba0ceeeabc5af4178dd7d2300fafa423e
     dependencies:
@@ -162,7 +176,9 @@ dependencies:
       type: idf
     version: 5.5.1
 direct_dependencies:
+- espressif/cmake_utilities
 - espressif/esp_codec_dev
+- espressif/esp_h264
 - espressif/esp_hosted
 - espressif/esp_lcd_ili9881c
 - espressif/esp_lcd_st7703
@@ -172,6 +188,6 @@ direct_dependencies:
 - espressif/esp_wifi_remote
 - espressif/usb_host_hid
 - idf
-manifest_hash: 228c9da63725872b3b2319e6e15b83878285113aad7951bdab6efa5ba23bc05f
+manifest_hash: 3eaa4c4015d02a273534b0a33c7a57dee8d1a444b484fb8af2d34d74e8f82919
 target: esp32p4
 version: 2.0.0
