@@ -45,6 +45,7 @@ Status: works in the laptop simulator. Not yet tested on real Tab5 hardware.
   - Signs in with this device's npub (NIP-98), so no password is stored. A Bearer API key, or nothing on your home network, also work.
   - `tools/clanker-gateway` is a small Node server for your own box: it lets only your npub in and passes requests to your AI server, so its API key never leaves home.
   - Settings are stored encrypted with a key from your nsec. The conversation stays in memory only and is gone when the device locks.
+- WireGuard VPN to your own server (Settings > WireGuard VPN): make the key on the Tab5 or scan a config QR; split or full tunnel, with an option to block traffic if the tunnel drops. Settings are sealed with a key from your nsec. See [docs/WIREGUARD.md](docs/WIREGUARD.md).
 - Optional hardening: flash encryption, Secure Boot v2, NVS encryption and an eFuse HMAC key. Off by default because it burns eFuses for good; see [docs/HARDENING.md](docs/HARDENING.md).
 
 ## Run the simulator on Linux (Zorin, Ubuntu, Debian)
@@ -114,6 +115,7 @@ tests/mesh/run.sh; tests/gui/mesh.sh              # mesh chat with a pretend Mes
 tests/clanker/run.sh; tests/gui/clanker.sh        # text and voice with the gateway in mock mode (NIP-98 checked)
 tests/update/run.sh; tests/gui/update.sh          # signed releases, bad hash/size/publisher refused, update and self-test screens
 tests/fips/run.sh; tests/fips/dm.sh; tests/gui/fips.sh   # FIPS mesh: needs a FIPS daemon, see docs/FIPS.md
+tests/gui/vpn.sh                                  # WireGuard screens and sealed settings (the tunnel itself runs on the Tab5)
 ```
 
 The Cashu tests need a local [Nutshell](https://github.com/cashubtc/nutshell) mint with its fake Lightning backend:
@@ -146,7 +148,8 @@ uv venv -p python3.12 /tmp/nutvenv && uv pip install -p /tmp/nutvenv/bin/python 
 9. Group chats (NIP-17 groups; done, untested on hardware)
 10. Emoji in messages (done)
 11. FIPS mesh transport for private messages (done, untested on hardware; see [docs/FIPS.md](docs/FIPS.md))
-12. Next ideas: Cordn groups for big rooms
+12. WireGuard VPN to your own server (done, untested on hardware; see [docs/WIREGUARD.md](docs/WIREGUARD.md))
+13. Next ideas: Cordn groups for big rooms
 
 ## Credits
 

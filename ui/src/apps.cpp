@@ -4,6 +4,7 @@
 #include "clanker_ui.h"
 #include "dm_ui.h"
 #include "fips_ui.h"
+#include "vpn_ui.h"
 #include "mesh_ui.h"
 #include "quest_ui.h"
 #include "t5/clanker.h"
@@ -60,6 +61,48 @@ struct CompanionApps::Impl {
         secure_zero(k.data(), k.size());
         return ok;
     }
+
+    // WireGuard settings, sealed with a key derived from the nsec ("wg.cfg").
+    bool wg_load(WgConfig& c) {
+        std::string blob;
+        Key32 k;
+        if (!st.get_str("wg.cfg", blob) || !signer.local_key("t5-wg-v1", k)) return false;
+        bool ok = wg_open(k, blob, c);
+        secure_zero(k.data(), k.size());
+        return ok;
+    }
+    bool wg_save(const WgConfig& c, std::string& err) {
+        Key32 k;
+        if (!signer.local_key("t5-wg-v1", k)) {
+            err = "Unlock first";
+            return false;
+        }
+        std::string blob;
+        bool ok = wg_seal(k, c, blob);
+        secure_zero(k.data(), k.size());
+        if (!ok || !st.put_str("wg.cfg", blob)) {
+            err = "Could not save";
+            return false;
+        }
+        return wg_apply(err);
+    }
+    // Starts, restarts or stops the tunnel to match the saved settings.
+    bool wg_apply(std::string& err) {
+        if (!cfg.tunnel.start) return true;  // simulator
+        WgConfig c;
+        if (!wg_load(c) || !c.enabled || !c.has_server()) {
+            if (cfg.tunnel.stop) cfg.tunnel.stop();
+            return true;
+        }
+        if (!wg_valid(c, err)) return false;
+        bool ok = cfg.tunnel.start(c, err);
+        secure_zero(&c.private_key[0], c.private_key.size());
+        return ok;
+    }
+    void wg_forget() {
+        st.erase("wg.cfg");
+        if (cfg.tunnel.stop) cfg.tunnel.stop();
+    }
 };
 
 CompanionApps::CompanionApps(Storage& st, RelayPool& pool, Signer& signer, AppsConfig cfg)
@@ -70,6 +113,7 @@ CompanionApps::CompanionApps(Storage& st, RelayPool& pool, Signer& signer, AppsC
 CompanionApps::~CompanionApps() = default;
 void CompanionApps::on_unlock() {
     std::string err;
+    if (!d_->wg_apply(err)) T5LOG("wg", "not started: %s", err.c_str());  // first: relays may need it
     d_->till.open(err);
     d_->msgs.open(d_->cfg.dm_relays, err, d_->cfg.lookup_relays);
     d_->msgs.set_fips(&d_->fips);
@@ -93,6 +137,14 @@ std::vector<std::pair<std::string, std::function<void()>>> CompanionApps::settin
                  h.apply = [this](const FipsConfig& c, std::string& err) { return d_->fips_apply(c, err); };
                  h.npub = [this] { return npub_encode(d_->signer.user_pubkey()); };
                  fips_show(h);
+             }},
+            {"WireGuard VPN", [this] {
+                 VpnHooks h;
+                 h.tunnel = &d_->cfg.tunnel;
+                 h.load = [this](WgConfig& c) { return d_->wg_load(c); };
+                 h.save = [this](const WgConfig& c, std::string& err) { return d_->wg_save(c, err); };
+                 h.forget = [this] { d_->wg_forget(); };
+                 vpn_show(h);
              }}};
 }
 

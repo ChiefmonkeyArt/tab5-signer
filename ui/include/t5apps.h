@@ -4,6 +4,7 @@
 
 #include "t5/fips.h"
 #include "t5/quest.h"
+#include "t5/wireguard.h"
 #include "t5ui.h"
 
 namespace t5 {
@@ -17,6 +18,8 @@ struct AppsConfig {
     QuestConfig quest;
     // FIPS daemon to use until the user sets one in Settings (empty = off).
     FipsConfig fips;
+    // The firmware's WireGuard tunnel (members null in the simulator).
+    WgTunnel tunnel;
 };
 
 class CompanionApps : public AppHost {
