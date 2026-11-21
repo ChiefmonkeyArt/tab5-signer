@@ -20,6 +20,8 @@
 
 namespace t5 {
 
+class Fips;
+
 namespace nip59 {
 
 // Who is wrapping or unwrapping: the user's key, behind the signer.
@@ -52,6 +54,7 @@ struct DmMessage {
     bool mine = false;
     std::string text;
     int state = 0;  // mine: 0 sending, 1 sent (a relay accepted it), 2 failed
+    bool fips = false;  // mine: their FIPS node acknowledged it (no relay needed)
 };
 
 struct DmThread {
@@ -105,6 +108,12 @@ class Messenger {
     std::vector<std::string> relays() const;
     bool relays_published() const;
     bool publish_relays(std::string& err);
+
+    // Optional FIPS mesh transport. When the node is up, each gift wrap goes
+    // straight to the recipient's FIPS node (their npub is their address);
+    // relays are the fallback. Gift wraps arriving over FIPS are handled
+    // like ones from relays. Pass nullptr to turn it off.
+    void set_fips(Fips* f);
 
     // Called from network threads whenever something changes.
     std::function<void()> on_change;

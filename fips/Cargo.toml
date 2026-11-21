@@ -1,0 +1,29 @@
+[package]
+name = "t5fips"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "FIPS mesh transport for Torii Companion: a microfips leaf node behind a small C API"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[features]
+# Noise XX link and session handshakes (FIPS v0.5 / next wire).
+noise-xx = ["microfips-core/noise-xx", "microfips-protocol/noise-xx"]
+
+# microfips (Amperstrand) pinned to a commit so builds are reproducible.
+[dependencies]
+microfips-core = { git = "https://github.com/Amperstrand/microfips", rev = "c2b82d9aa173e21c16631d1811f8a72d407b0fc5", features = ["std"] }
+microfips-protocol = { git = "https://github.com/Amperstrand/microfips", rev = "c2b82d9aa173e21c16631d1811f8a72d407b0fc5", features = ["std"] }
+embassy-executor = { version = "0.10.0", features = ["platform-std", "executor-thread"] }
+embassy-time = { version = "0.5.1", features = ["std"] }
+embassy-futures = "0.1.2"
+rand_core = { version = "0.6", features = ["getrandom"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

@@ -113,6 +113,7 @@ tests/quest/run.sh; tests/gui/quest.sh            # Quest leaderboard from a see
 tests/mesh/run.sh; tests/gui/mesh.sh              # mesh chat with a pretend Meshtastic radio
 tests/clanker/run.sh; tests/gui/clanker.sh        # text and voice with the gateway in mock mode (NIP-98 checked)
 tests/update/run.sh; tests/gui/update.sh          # signed releases, bad hash/size/publisher refused, update and self-test screens
+tests/fips/run.sh; tests/fips/dm.sh; tests/gui/fips.sh   # FIPS mesh: needs a FIPS daemon, see docs/FIPS.md
 ```
 
 The Cashu tests need a local [Nutshell](https://github.com/cashubtc/nutshell) mint with its fake Lightning backend:
@@ -144,7 +145,8 @@ uv venv -p python3.12 /tmp/nutvenv && uv pip install -p /tmp/nutvenv/bin/python 
 8. Day-one kit (browser installer, self-test screen, hardware checklist) and signed updates over Wi-Fi with rollback (done, untested on hardware)
 9. Group chats (NIP-17 groups; done, untested on hardware)
 10. Emoji in messages (done)
-11. Next ideas: FIPS mesh transport, Cordn groups for big rooms
+11. FIPS mesh transport for private messages (simulator; firmware port next, see [docs/FIPS.md](docs/FIPS.md))
+12. Next ideas: Cordn groups for big rooms
 
 ## Credits
 

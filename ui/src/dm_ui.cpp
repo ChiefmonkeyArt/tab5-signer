@@ -555,6 +555,7 @@ static void bubble(lv_obj_t* list, const DmMessage& m, bool show_from) {
     lv_obj_set_width(t, sz.x > 472 ? 472 : LV_SIZE_CONTENT);
 
     std::string meta = when(m.at);
+    if (m.mine && m.fips) meta += "  ·  via FIPS";
     if (m.mine && m.state == 0) meta = "Sending…";
     if (m.mine && m.state == 2) meta = "Not sent";
     label(row, meta, &t5_font_24, m.mine && m.state == 2 ? BAD : MUTED);
@@ -722,6 +723,8 @@ static void show_chat(const std::string peer_in) {
         LV_EVENT_ALL, parts);
     if (draft.keyboard) {
         lv_obj_add_state(ta, LV_STATE_FOCUSED);
+        // Keep keys flowing to the box after a redraw (laptop keyboard in the simulator).
+        if (lv_obj_get_group(ta)) lv_group_focus_obj(ta);
         set_kb(parts, true);
     }
 

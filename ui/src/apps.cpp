@@ -3,10 +3,15 @@
 
 #include "clanker_ui.h"
 #include "dm_ui.h"
+#include "fips_ui.h"
 #include "mesh_ui.h"
 #include "quest_ui.h"
 #include "t5/clanker.h"
 #include "t5/dm.h"
+#include "t5/fips.h"
+#include "t5/json.h"
+#include "t5/nip19.h"
+#include "t5/platform.h"
 #include "t5/mesh.h"
 #include "t5/quest.h"
 #include "t5/till.h"
@@ -20,10 +25,41 @@ struct CompanionApps::Impl {
     Signer& signer;
     AppsConfig cfg;
     Till till{st, signer};
+    Fips fips;  // before msgs: the messenger points at it until it is destroyed
     Messenger msgs{st, signer};
     QuestCompanion quest{cfg.quest};
     Mesh mesh{st};
     Clanker clanker{st, signer};
+
+    // FIPS daemon settings: the user's choice in storage, else the build's.
+    FipsConfig fips_config() {
+        std::string j;
+        if (st.get_str("fips.cfg", j)) {
+            Json o = json_parse(j);
+            if (o) return {json_str(o.get(), "daemon"), json_str(o.get(), "pub")};
+        }
+        return cfg.fips;
+    }
+    bool fips_apply(const FipsConfig& c, std::string& err) {
+        Json o(cJSON_CreateObject());
+        cJSON_AddStringToObject(o.get(), "daemon", c.daemon.c_str());
+        cJSON_AddStringToObject(o.get(), "pub", c.daemon_pub.c_str());
+        st.put_str("fips.cfg", json_print(o.get()));
+        return fips_start(err);
+    }
+    bool fips_start(std::string& err) {
+        fips.stop();
+        FipsConfig c = fips_config();
+        if (c.daemon.empty() || !Fips::available()) return c.daemon.empty();
+        Key32 k;
+        if (!signer.fips_identity(k)) {
+            err = "Unlock first";
+            return false;
+        }
+        bool ok = fips.start(k, c, err);
+        secure_zero(k.data(), k.size());
+        return ok;
+    }
 };
 
 CompanionApps::CompanionApps(Storage& st, RelayPool& pool, Signer& signer, AppsConfig cfg)
@@ -36,14 +72,28 @@ void CompanionApps::on_unlock() {
     std::string err;
     d_->till.open(err);
     d_->msgs.open(d_->cfg.dm_relays, err, d_->cfg.lookup_relays);
+    d_->msgs.set_fips(&d_->fips);
+    if (!d_->fips_start(err)) T5LOG("fips", "not started: %s", err.c_str());
     d_->mesh.start();
     d_->clanker.open(err);
 }
 void CompanionApps::on_lock() {
     d_->clanker.close();
     d_->mesh.stop();
+    d_->fips.stop();
     d_->msgs.close();
     d_->till.close();
+}
+
+std::vector<std::pair<std::string, std::function<void()>>> CompanionApps::settings_items() {
+    return {{"FIPS mesh", [this] {
+                 FipsHooks h;
+                 h.fips = &d_->fips;
+                 h.config = [this] { return d_->fips_config(); };
+                 h.apply = [this](const FipsConfig& c, std::string& err) { return d_->fips_apply(c, err); };
+                 h.npub = [this] { return npub_encode(d_->signer.user_pubkey()); };
+                 fips_show(h);
+             }}};
 }
 
 std::vector<HomeApp> CompanionApps::home_apps() {

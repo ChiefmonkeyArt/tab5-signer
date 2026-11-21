@@ -37,6 +37,33 @@ target_compile_definitions(t5core PUBLIC T5_VERSION="${T5_VERSION}")
 target_link_libraries(t5core PUBLIC secp256k1 quirc ${MBEDTLS} ${MBEDX509} ${MBEDCRYPTO} ${CJSON_LIBRARIES}
                       Threads::Threads)
 
+# FIPS mesh node (Rust, fips/). Built with cargo when it is installed;
+# without it core/src/fips.cpp compiles to a stub.
+option(T5_FIPS "Build the FIPS node (needs cargo)" ON)
+find_program(CARGO cargo HINTS $ENV{HOME}/.cargo/bin)
+if(T5_FIPS AND CARGO)
+  set(FIPS_TARGET_DIR ${CMAKE_BINARY_DIR}/fips-target)
+  set(FIPS_LIB ${FIPS_TARGET_DIR}/release/libt5fips.a)
+  file(GLOB FIPS_RS ${CMAKE_SOURCE_DIR}/fips/src/*.rs)
+  add_custom_command(
+    OUTPUT ${FIPS_LIB}
+    COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${FIPS_TARGET_DIR}
+            ${CARGO} build --release --locked --lib --manifest-path ${CMAKE_SOURCE_DIR}/fips/Cargo.toml
+    DEPENDS ${FIPS_RS} ${CMAKE_SOURCE_DIR}/fips/Cargo.toml ${CMAKE_SOURCE_DIR}/fips/Cargo.lock
+    COMMENT "Building the FIPS node (cargo)"
+    VERBATIM)
+  add_custom_target(t5fips_build DEPENDS ${FIPS_LIB})
+  add_library(t5fips STATIC IMPORTED GLOBAL)
+  set_target_properties(t5fips PROPERTIES IMPORTED_LOCATION ${FIPS_LIB})
+  add_dependencies(t5fips t5fips_build)
+  add_dependencies(t5core t5fips_build)
+  target_compile_definitions(t5core PRIVATE T5_HAVE_FIPS=1)
+  target_link_libraries(t5core PUBLIC t5fips ${CMAKE_DL_LIBS} m)
+  message(STATUS "FIPS node: on (${CARGO})")
+else()
+  message(STATUS "FIPS node: off (stub)")
+endif()
+
 enable_testing()
 add_executable(test_core tests/test_core.cpp)
 target_link_libraries(test_core t5core)
@@ -71,3 +98,6 @@ target_include_directories(test_mesh PRIVATE sim/src)
 add_executable(test_clanker tests/clanker/test_clanker.cpp sim/src/file_storage.cpp)
 target_link_libraries(test_clanker t5core)
 target_include_directories(test_clanker PRIVATE sim/src)
+add_executable(test_fips_dm tests/fips/test_fips_dm.cpp sim/src/file_storage.cpp)
+target_link_libraries(test_fips_dm t5core)
+target_include_directories(test_fips_dm PRIVATE sim/src)
