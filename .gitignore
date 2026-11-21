@@ -8,3 +8,4 @@ node_modules/
 !docs/*.png
 firmware/build_hard/
 firmware/*.pem
+fips/target/

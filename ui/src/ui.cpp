@@ -898,6 +898,11 @@ static void show_settings() {
     button(c, LV_SYMBOL_WIFI "  Wi-Fi", CARD2, [] { show_wifi(); });
     button(c, "My public key", CARD2, [] { show_about(); });
     button(c, "Change PIN", CARD2, [] { show_pin(PIN_CHANGE_OLD); });
+    if (S->apps)
+        for (auto& it : S->apps->settings_items()) {
+            auto fn = it.second;
+            button(c, it.first.c_str(), CARD2, [fn] { fn(); });
+        }
     button(c, LV_SYMBOL_DOWNLOAD "  Updates", CARD2, [] { ui::show_updates(); });
     button(c, LV_SYMBOL_LIST "  About & self-test", CARD2, [] { ui::show_selftest(); });
     lv_obj_t* w = card(c);

@@ -230,7 +230,7 @@ int main(int argc, char** argv) {
     if (access(data.c_str(), F_OK) != 0 && access((home + "/.tab5-signer-sim").c_str(), F_OK) == 0)
         data = home + "/.tab5-signer-sim";
     std::vector<std::string> relays, update_relays;
-    std::string update_pub;
+    std::string update_pub, fips_daemon, fips_pub;
     float scale = 0.625f;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -241,10 +241,13 @@ int main(int argc, char** argv) {
         else if (a == "--speaker-out" && i + 1 < argc) speaker_out = argv[++i];
         else if (a == "--update-publisher" && i + 1 < argc) update_pub = argv[++i];
         else if (a == "--update-relay" && i + 1 < argc) update_relays.push_back(argv[++i]);
+        else if (a == "--fips" && i + 1 < argc) fips_daemon = argv[++i];
+        else if (a == "--fips-pub" && i + 1 < argc) fips_pub = argv[++i];
         else {
             std::fprintf(stderr,
                          "usage: t5sim [--data DIR] [--relay URL]... [--scale 0.625] [--mic-wav FILE] "
-                         "[--speaker-out FILE]\n             [--update-publisher NPUB] [--update-relay URL]...\n");
+                         "[--speaker-out FILE]\n             [--update-publisher NPUB] [--update-relay URL]... "
+                         "[--fips HOST:PORT --fips-pub NPUB]\n");
             return 2;
         }
     }
@@ -264,6 +267,7 @@ int main(int argc, char** argv) {
         acfg.dm_relays = acfg.lookup_relays = relays;
         acfg.quest.score_relays = acfg.quest.profile_relays = relays;
     }
+    acfg.fips = {fips_daemon, fips_pub};  // the default until set in Settings
     CompanionApps apps(st, pool, signer, acfg);
 
     lv_init();

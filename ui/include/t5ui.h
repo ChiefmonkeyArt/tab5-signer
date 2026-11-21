@@ -38,6 +38,8 @@ class AppHost {
     virtual std::vector<HomeApp> home_apps() = 0;
     virtual void on_unlock() {}
     virtual void on_lock() {}
+    // Extra rows for the Settings screen: label and what a tap opens.
+    virtual std::vector<std::pair<std::string, std::function<void()>>> settings_items() { return {}; }
 };
 
 struct WifiNetwork {
@@ -114,7 +116,7 @@ UiServices* services();
 void touch();
 void go_home();
 void open_login_scan();
-void open_settings();  // the signer's "scan an app's login code" screen
+void open_settings();
 void show(lv_obj_t* scr);
 // Number pad that edits `value`. `on_change` fires after each key.
 lv_obj_t* keypad(lv_obj_t* parent, const char* map[], std::function<void(const char* key)> on_key);

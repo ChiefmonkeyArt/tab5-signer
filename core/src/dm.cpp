@@ -1,4 +1,5 @@
 #include "t5/dm.h"
+#include "t5/fips.h"
 
 #include <algorithm>
 #include <atomic>
@@ -141,7 +142,9 @@ struct Messenger::Impl {
     bool published = false;
     int64_t since = 0;
     std::map<std::string, std::vector<std::string>> peer_relays;
-    bool deliver(const std::string& to, const Event& gift);
+    Fips* fips = nullptr;
+    // 0 failed, 1 a relay took it, 2 their FIPS node took it.
+    int deliver(const std::string& to, const Event& gift);
     bool send(const std::string& peer, const std::string& text, const std::string& subject, std::string& err);
 
     std::unique_ptr<RelayPool> inbox, lookup;
@@ -246,6 +249,7 @@ struct Messenger::Impl {
             if (!x.from.empty() && is_group_id(peer)) cJSON_AddStringToObject(o, "from", x.from.c_str());
             cJSON_AddStringToObject(o, "text", x.text.c_str());
             cJSON_AddNumberToObject(o, "state", x.state == 0 ? 2 : x.state);  // unsent at shutdown = failed
+            if (x.fips) cJSON_AddBoolToObject(o, "fips", true);
             cJSON_AddItemToArray(a, o);
         }
         store(tkey(peer), json_print(j.get()));
@@ -301,6 +305,7 @@ struct Messenger::Impl {
                 d.from = d.mine ? me_hex : json_str(m, "from", peer);
                 d.text = json_str(m, "text");
                 d.state = int(json_num(m, "state", 1));
+                d.fips = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(m, "fips"));
                 seen.insert(d.id);
                 t.msgs.push_back(d);
             }
@@ -534,7 +539,10 @@ struct Messenger::Impl {
 };
 
 Messenger::Messenger(Storage& st, Signer& signer) : d_(new Impl(st, signer)) { d_->on_change = &on_change; }
-Messenger::~Messenger() { close(); }
+Messenger::~Messenger() {
+    set_fips(nullptr);
+    close();
+}
 
 bool Messenger::open(const std::vector<std::string>& relays, std::string& err,
                      const std::vector<std::string>& lookup) {
@@ -717,7 +725,19 @@ void Messenger::forget(const std::string& peer) {
 
 // Publishes one gift wrap where `to` reads messages (their kind 10050), else
 // on our own relays.
-bool Messenger::Impl::deliver(const std::string& to, const Event& gift) {
+int Messenger::Impl::deliver(const std::string& to, const Event& gift) {
+    Fips* f;
+    {
+        std::lock_guard<std::recursive_mutex> l(mu);
+        f = fips;
+    }
+    if (f && to != me_hex && f->state() == Fips::Up) {
+        if (f->send(to, gift.to_json(), 8000)) {
+            T5LOG("dm", "delivered over FIPS");
+            return 2;
+        }
+        T5LOG("dm", "FIPS did not reach them, using relays");
+    }
     std::vector<std::string> theirs;
     {
         std::lock_guard<std::recursive_mutex> l(mu);
@@ -731,13 +751,34 @@ bool Messenger::Impl::deliver(const std::string& to, const Event& gift) {
         std::lock_guard<std::recursive_mutex> l(mu);
         if (!theirs.empty()) peer_relays[to] = theirs;
     }
-    if (theirs.empty()) return publish_wait(*inbox, gift, 10000);
+    if (theirs.empty()) return publish_wait(*inbox, gift, 10000) ? 1 : 0;
     RelayPool out;
     setup_pool(out);
     out.set_relays(theirs);
     bool ok = publish_wait(out, gift, 10000);
     out.stop();
-    return ok;
+    return ok ? 1 : 0;
+}
+
+void Messenger::set_fips(Fips* f) {
+    Fips* old;
+    {
+        std::lock_guard<std::recursive_mutex> l(d_->mu);
+        old = d_->fips;
+        d_->fips = f;
+    }
+    if (old && old != f) old->set_on_message(nullptr);
+    if (!f) return;
+    Impl* d = d_.get();
+    f->set_on_message([d](const std::string& from, const std::string& bytes) {
+        Event e;
+        if (!Event::from_json(bytes, e) || e.kind != 1059 || !e.verify()) {
+            T5LOG("dm", "ignored a FIPS message that is not a gift wrap");
+            return;
+        }
+        T5LOG("dm", "gift wrap over FIPS from %.8s", from.empty() ? "?" : from.c_str());
+        d->on_gift(e);
+    });
 }
 
 bool Messenger::send(const std::string& peer, const std::string& text, std::string& err) {
@@ -805,22 +846,26 @@ bool Messenger::Impl::send(const std::string& peer, const std::string& text, con
     changed();
 
     // A few at a time, so a big group doesn't take minutes or all the memory.
-    std::vector<char> got(gifts.size(), 0);
+    std::vector<int> got(gifts.size(), 0);
     for (size_t i = 0; i < gifts.size(); i += 4) {
         std::vector<std::thread> ts;
         for (size_t j = i; j < gifts.size() && j < i + 4; j++)
             ts.emplace_back([this, &gifts, &got, j] { got[j] = deliver(gifts[j].first, gifts[j].second); });
         for (auto& t : ts) t.join();
     }
-    size_t n_ok = std::count(got.begin(), got.end(), 1);
+    size_t n_ok = got.size() - std::count(got.begin(), got.end(), 0);
     bool ok = n_ok > 0;
+    bool all_fips = ok && std::count(got.begin(), got.end(), 2) == long(got.size());
     if (ok && !gift_me.id.empty()) publish_wait(*inbox, gift_me, 8000);  // our copy, best effort
     {
         std::lock_guard<std::recursive_mutex> l(mu);
         auto it = threads.find(peer);
         if (it != threads.end()) {
             for (auto& m : it->second.msgs)
-                if (m.id == r.id) m.state = ok ? 1 : 2;
+                if (m.id == r.id) {
+                    m.state = ok ? 1 : 2;
+                    m.fips = all_fips;
+                }
             save_thread(peer);
             save_index();
         }

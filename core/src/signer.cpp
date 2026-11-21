@@ -481,6 +481,13 @@ bool Signer::derive_app_key(const std::string& label, Key32& out) {
     return true;
 }
 
+bool Signer::fips_identity(Key32& out) {
+    std::lock_guard<std::recursive_mutex> l(mu_);
+    if (!unlocked_) return false;
+    out = user_sk_.k;
+    return true;
+}
+
 bool Signer::nip44_encrypt_local(const Key32& peer, const std::string& pt, std::string& out) {
     std::lock_guard<std::recursive_mutex> l(mu_);
     Key32 ck;

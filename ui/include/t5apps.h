@@ -2,6 +2,7 @@
 #pragma once
 #include <memory>
 
+#include "t5/fips.h"
 #include "t5/quest.h"
 #include "t5ui.h"
 
@@ -14,6 +15,8 @@ struct AppsConfig {
     std::vector<std::string> lookup_relays;
     // Torii Quest leaderboard and profile relays.
     QuestConfig quest;
+    // FIPS daemon to use until the user sets one in Settings (empty = off).
+    FipsConfig fips;
 };
 
 class CompanionApps : public AppHost {
@@ -23,6 +26,7 @@ class CompanionApps : public AppHost {
     std::vector<HomeApp> home_apps() override;
     void on_unlock() override;
     void on_lock() override;
+    std::vector<std::pair<std::string, std::function<void()>>> settings_items() override;
 
     struct Impl;
 

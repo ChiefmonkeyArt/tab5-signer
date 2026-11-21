@@ -95,6 +95,10 @@ class Signer {
     // App storage key derived from the nsec: HMAC-SHA256(nsec, "t5-app-key:" + label).
     // Lets the till and messenger encrypt their data so it only opens after unlock.
     bool derive_app_key(const std::string& label, Key32& out);
+    // The user key itself, for the FIPS node: a FIPS address is derived
+    // from the same secp256k1 key, so other people reach this device by its
+    // npub. Only the FIPS node may use this; wipe `out` after handing it on.
+    bool fips_identity(Key32& out);
 
    private:
     void handle(const Event& e);
