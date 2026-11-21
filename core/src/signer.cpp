@@ -488,6 +488,16 @@ bool Signer::fips_identity(Key32& out) {
     return true;
 }
 
+bool Signer::local_key(const std::string& purpose, Key32& out) {
+    std::lock_guard<std::recursive_mutex> l(mu_);
+    if (!unlocked_) return false;
+    static const char salt[] = "t5-local-key";
+    Key32 prk = hkdf_extract((const uint8_t*)salt, sizeof salt - 1, user_sk_.k.data(), 32);
+    bool ok = hkdf_expand(prk.data(), 32, (const uint8_t*)purpose.data(), purpose.size(), out.data(), 32);
+    secure_zero(prk.data(), 32);
+    return ok;
+}
+
 bool Signer::nip44_encrypt_local(const Key32& peer, const std::string& pt, std::string& out) {
     std::lock_guard<std::recursive_mutex> l(mu_);
     Key32 ck;

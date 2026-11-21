@@ -99,6 +99,9 @@ class Signer {
     // from the same secp256k1 key, so other people reach this device by its
     // npub. Only the FIPS node may use this; wipe `out` after handing it on.
     bool fips_identity(Key32& out);
+    // A key for one local purpose (e.g. "t5-wg-v1" seals the WireGuard
+    // settings), derived from the nsec with HKDF. False while locked.
+    bool local_key(const std::string& purpose, Key32& out);
 
    private:
     void handle(const Event& e);

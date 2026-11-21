@@ -3,6 +3,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -49,6 +50,12 @@ inline bool http_post_json(const std::string& url, const std::string& json, int 
                            std::string& err) {
     return http_request("POST", url, json, "application/json", timeout_ms, out, err);
 }
+
+// Optional check before every connection to a public host (local-network
+// hosts are not checked). The firmware's WireGuard "block if the tunnel
+// drops" uses it so relays, mints and the AI gateway wait for the tunnel,
+// DNS lookups included. Returning false fails the connection with `why`.
+void net_set_gate(std::function<bool(std::string& why)> gate);
 
 // Splits http(s)://host[:port]/path. Refuses plain http to public hosts.
 bool parse_http_url(const std::string& url, bool& tls, std::string& host, int& port, std::string& path,

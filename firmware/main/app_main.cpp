@@ -13,6 +13,7 @@
 #include "t5/platform.h"
 #include "t5apps.h"
 #include "t5ui.h"
+#include "vpn.h"
 #include "wifi.h"
 
 using namespace t5;
@@ -74,7 +75,9 @@ extern "C" void app_main(void) {
     SignerConfig sc;
     sc.relays = {"wss://relay.nsec.app", "wss://nos.lol"};
     static Signer signer(st, pool, sc);
-    static CompanionApps apps(st, pool, signer);
+    AppsConfig ac;
+    ac.tunnel = vpn_tunnel();
+    static CompanionApps apps(st, pool, signer, ac);
 
     static UiServices svc;
     svc.storage = &st;

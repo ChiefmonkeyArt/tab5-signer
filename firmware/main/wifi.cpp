@@ -97,6 +97,8 @@ void wifi_connect(const std::string& ssid, const std::string& pass) {
     ssid_now = ssid;
 }
 
+bool wifi_online() { return connected; }
+
 std::string wifi_status() {
     std::lock_guard<std::mutex> l(mu);
     if (connected) return "Connected to " + ssid_now;

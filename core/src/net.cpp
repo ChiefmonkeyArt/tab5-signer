@@ -1,5 +1,7 @@
 #include "t5/net.h"
 
+#include <mutex>
+
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -117,11 +119,27 @@ bool NetConn::is_open() const { return p_->open; }
 bool NetConn::write_all(const uint8_t* b, size_t n) { return p_->open && p_->raw_write(b, n) == int(n); }
 int NetConn::read(uint8_t* b, size_t n, int timeout_ms) { return p_->open ? p_->raw_read(b, n, timeout_ms) : -1; }
 
+static std::mutex gate_mu;
+static std::function<bool(std::string&)> gate_fn;
+
+void net_set_gate(std::function<bool(std::string& why)> gate) {
+    std::lock_guard<std::mutex> l(gate_mu);
+    gate_fn = std::move(gate);
+}
+
 bool NetConn::connect(const std::string& host, int port, bool tls, int timeout_ms, std::string& err) {
     close();
     if (!tls && !host_is_local(host)) {
         err = "unencrypted connections are only allowed on your local network";
         return false;
+    }
+    if (!host_is_local(host)) {
+        std::function<bool(std::string&)> g;
+        {
+            std::lock_guard<std::mutex> l(gate_mu);
+            g = gate_fn;
+        }
+        if (g && !g(err)) return false;
     }
     Impl& p = *p_;
     addrinfo hints{}, *res = nullptr;

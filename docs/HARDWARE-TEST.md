@@ -46,6 +46,11 @@ Tab5 bought from: ______  Date: ______  Firmware version: ______  Screen IC (Set
 - [ ] FIPS mesh (a build that printed `FIPS node: on`; see docs/FIPS.md): Settings > FIPS mesh > Set up daemon with a FIPS daemon on the same Wi-Fi; shows "Connected to the mesh"
 - [ ] FIPS mesh: a message to someone on the same daemon shows "via FIPS"; with their FIPS off it still arrives through relays
 - [ ] FIPS mesh: lock and unlock; it reconnects on its own
+- [ ] WireGuard (docs/WIREGUARD.md): Make a key on this Tab5, add it to a server, scan a split-tunnel config; shows "Connected" and the serial log shows `tunnel 10.8.0.2/255.255.255.0`
+- [ ] WireGuard: a relay or clanker gateway on the server's tunnel address (e.g. ws://10.8.0.1:7777) works from another Wi-Fi network
+- [ ] WireGuard: a full tunnel (`AllowedIPs = 0.0.0.0/0` with `DNS`) connects; the server sees the relay traffic (`sudo wg show` transfer counts go up)
+- [ ] WireGuard: with Block traffic if the tunnel drops, stop the server's WireGuard; relays go offline and nothing reaches them over plain Wi-Fi; start it again and they come back
+- [ ] WireGuard: restart the Tab5 and unlock; the tunnel comes back on its own. Turn off and Forget work
 
 ## Battery and power
 

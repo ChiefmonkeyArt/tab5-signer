@@ -18,6 +18,7 @@
 #include "t5/qr.h"
 #include "t5/uri.h"
 #include "t5/vault.h"
+#include "t5/wireguard.h"
 #include "t5/ws.h"
 
 using namespace t5;
@@ -311,6 +312,69 @@ static void test_cashu() {
     CHECK(PendingSwap::from_json(ps.to_json(), ps2) && ps2.inputs.size() == 3 && ps2.outputs[0].B_ == "cc");
 }
 
+static void test_wireguard() {
+    // RFC 7748 section 6.1: Alice's key pair.
+    Bytes sk;
+    from_hex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a", sk);
+    Bytes pk;
+    from_hex("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a", pk);
+    CHECK(wg_public_key(base64_encode(sk)) == base64_encode(pk));
+    std::string k1 = wg_new_private_key(), k2 = wg_new_private_key();
+    CHECK(k1 != k2 && wg_key_ok(k1) && wg_key_ok(wg_public_key(k1)));
+    CHECK(!wg_key_ok("abc") && wg_public_key("nope").empty());
+
+    std::string peer = base64_encode(pk);
+    std::string conf = "# phone export\n[Interface]\nPrivateKey = " + k1 +
+                       "\nAddress = 10.8.0.2/32, fd00::2/128\nDNS = fd00::1, 10.8.0.1\n\n[Peer]\n"
+                       "PublicKey = " + peer + "\nEndpoint = torii.example:51999\n"
+                       "AllowedIPs = 10.8.0.0/24, 192.168.1.0/24, ::/0\nPersistentKeepalive = 15\n";
+    WgConfig c;
+    std::string err;
+    CHECK(wg_parse(conf, c, err) && wg_valid(c, err));
+    CHECK(c.address == "10.8.0.2/32" && c.dns == "10.8.0.1" && c.host == "torii.example" && c.port == 51999);
+    CHECK(c.allowed_ips.size() == 2 && c.keepalive == 15 && !wg_full_tunnel(c));
+    std::string ip, mask;
+    CHECK(wg_interface(c, ip, mask) && ip == "10.8.0.2" && mask == "255.255.255.0");
+    auto un = wg_unrouted(c);
+    CHECK(un.size() == 1 && un[0] == "192.168.1.0/24");
+
+    WgConfig f;
+    CHECK(wg_parse("[Interface]\nAddress=10.9.0.5/24\n[Peer]\nPublicKey=" + peer +
+                       "\nEndpoint=[2001:db8::1]:51820\nAllowedIPs=0.0.0.0/0\n",
+                   f, err));
+    CHECK(f.private_key.empty() && f.host == "2001:db8::1" && f.port == 51820 && f.keepalive == 25);
+    CHECK(wg_full_tunnel(f) && wg_unrouted(f).empty() && !wg_valid(f, err));
+    CHECK(wg_interface(f, ip, mask) && mask == "255.255.255.0");
+    f.private_key = k2;
+    CHECK(wg_valid(f, err));
+    WgConfig d;  // no AllowedIPs means everything
+    CHECK(wg_parse("[Interface]\nAddress=10.1.1.1\n[Peer]\nPublicKey=" + peer + "\nEndpoint=1.2.3.4\n", d, err) &&
+          wg_full_tunnel(d));
+
+    CHECK(!wg_parse("hello", c, err));
+    CHECK(!wg_parse("[Interface]\n[Peer]\nEndpoint=a:1\n[Peer]\n", c, err) && err.find("one") != std::string::npos);
+    CHECK(!wg_parse("[Interface]\n[Peer]\nPublicKey=x\n", c, err));
+    WgConfig bad = f;
+    bad.allowed_ips = {"10.0.0.0/33"};
+    CHECK(!wg_valid(bad, err));
+    bad = f;
+    bad.dns = "fd00::1";
+    CHECK(!wg_valid(bad, err));
+
+    Key32 key = k32("0101010101010101010101010101010101010101010101010101010101010101");
+    Key32 other = k32("0202020202020202020202020202020202020202020202020202020202020202");
+    std::string blob;
+    f.block_if_down = true;
+    f.enabled = false;
+    CHECK(wg_seal(key, f, blob) && blob.find(k2) == std::string::npos);
+    WgConfig g;
+    CHECK(wg_open(key, blob, g) && g.private_key == k2 && g.host == f.host && g.allowed_ips == f.allowed_ips &&
+          g.block_if_down && !g.enabled && g.keepalive == 25);
+    CHECK(!wg_open(other, blob, g));
+    blob[60] = blob[60] == '0' ? '1' : '0';
+    CHECK(!wg_open(key, blob, g));
+}
+
 int main(int argc, char** argv) {
     setenv("T5_QUIET", "1", 1);
     test_nip44(argc > 1 ? argv[1] : "tests/nip44.vectors.json");
@@ -319,6 +383,7 @@ int main(int argc, char** argv) {
     test_vault();
     test_uri();
     test_cashu();
+    test_wireguard();
 #ifdef T5_TEST_QR
     test_qr();
 #endif
