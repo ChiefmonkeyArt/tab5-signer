@@ -1,0 +1,9 @@
+ui/fonts/t5_emoji_28.c is converted from OpenMoji 17.0.0 (OpenMoji-black-glyf.ttf).
+
+OpenMoji – the open-source emoji and icon project. https://openmoji.org
+Copyright HfG Schwäbisch Gmünd and the OpenMoji contributors.
+Licensed under the Creative Commons Attribution-ShareAlike 4.0 International
+licence (CC BY-SA 4.0): https://creativecommons.org/licenses/by-sa/4.0/
+
+The converted glyphs in t5_emoji_28.c are shared under the same licence.
+Rebuild them with tools/fonts/build-emoji.sh.

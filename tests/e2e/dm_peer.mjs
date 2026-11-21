@@ -49,6 +49,6 @@ pool.subscribeMany([relay], { kinds: [1059], '#p': [pub] }, {
     if (them !== 'any' && r.pubkey !== them) return
     console.log('GOT', r.content)
     if (r.content === 'ping') { await send('pong', r.pubkey); console.log('SENT pong') }
-    if (r.content.startsWith('ping ')) { await send('pong: ' + r.content.slice(5) + ' 👋 café', r.pubkey); console.log('SENT pong') }
+    if (r.content.startsWith('ping ')) { await send('pong: ' + r.content.slice(5) + ' 👋 café ❤️⚡️🍣 👍🏽 👨‍👩‍👧 🦊⛩️', r.pubkey); console.log('SENT pong') }
   }
 })
