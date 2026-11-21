@@ -3,6 +3,7 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -10,6 +11,7 @@
 #include "t5/relay.h"
 #include "t5/signer.h"
 #include "t5/storage.h"
+#include "t5/update.h"
 #include "t5/vault.h"
 
 // Montserrat (OFL) with £, € and ≈, falling back to LVGL's built-in fonts for symbols.
@@ -69,6 +71,16 @@ struct UiServices {
     std::function<void(const std::vector<int16_t>& pcm, int rate)> play;
     std::function<void()> play_stop;
 
+    // Updates over Wi-Fi. update_sink null = not supported here.
+    // update.publishers empty = this build doesn't trust anyone to publish updates.
+    std::function<std::unique_ptr<UpdateSink>()> update_sink;
+    UpdateConfig update;
+    std::function<void()> restart;
+    // Facts for About & self-test, as label/value rows.
+    std::function<std::vector<std::pair<std::string, std::string>>()> diagnostics;
+    // After every successful PIN unlock (the firmware confirms a fresh update here).
+    std::function<void()> on_unlocked;
+
     // Called after the vault is wiped (the firmware reboots).
     std::function<void()> on_wiped;
     std::string device_label = "Tab5";
@@ -97,7 +109,8 @@ UiServices* services();
 // Counts as a touch for auto-lock (e.g. while waiting for a payment).
 void touch();
 void go_home();
-void open_login_scan();  // the signer's "scan an app's login code" screen
+void open_login_scan();
+void open_settings();  // the signer's "scan an app's login code" screen
 void show(lv_obj_t* scr);
 // Number pad that edits `value`. `on_change` fires after each key.
 lv_obj_t* keypad(lv_obj_t* parent, const char* map[], std::function<void(const char* key)> on_key);

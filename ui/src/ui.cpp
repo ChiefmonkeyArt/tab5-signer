@@ -9,6 +9,8 @@
 #include "t5/kinds.h"
 #include "t5/nip19.h"
 #include "t5/platform.h"
+#include "t5/version.h"
+#include "system_ui.h"
 #include "t5ui.h"
 
 namespace t5 {
@@ -281,6 +283,7 @@ static const char* PIN_MAP[] = {"1", "2", "3", "\n", "4", "5", "6", "\n", "7", "
                                 LV_SYMBOL_BACKSPACE, "0", LV_SYMBOL_OK, ""};
 
 static void unlocked_ok() {
+    if (S->on_unlocked) S->on_unlocked();
     if (S->apps) S->apps->on_unlock();
     show_home();
 }
@@ -596,6 +599,7 @@ static void show_scan() {
 }
 
 void ui::open_login_scan() { show_scan(); }
+void ui::open_settings() { show_settings(); }
 
 static void show_client(const std::string& pk) {
     ClientApp app;
@@ -877,6 +881,8 @@ static void show_settings() {
     button(c, LV_SYMBOL_WIFI "  Wi-Fi", CARD2, [] { show_wifi(); });
     button(c, "My public key", CARD2, [] { show_about(); });
     button(c, "Change PIN", CARD2, [] { show_pin(PIN_CHANGE_OLD); });
+    button(c, LV_SYMBOL_DOWNLOAD "  Updates", CARD2, [] { ui::show_updates(); });
+    button(c, LV_SYMBOL_LIST "  About & self-test", CARD2, [] { ui::show_selftest(); });
     lv_obj_t* w = card(c);
     label(w, "Wipe this device", &lv_font_montserrat_28, BAD);
     lv_obj_t* wl = label(w, "Deletes your key from the Tab5. You need your nsec backup to use this identity again.",
@@ -894,7 +900,8 @@ static void show_settings() {
             toast("Key wiped");
         },
         LV_EVENT_LONG_PRESSED, nullptr);
-    lv_obj_t* v = label(c, "Torii Companion 0.1 on " + S->device_label, &lv_font_montserrat_20, MUTED);
+    lv_obj_t* v = label(c, std::string("Torii Companion ") + T5_VERSION + " on " + S->device_label,
+                        &lv_font_montserrat_20, MUTED);
     (void)v;
     show(s);
 }

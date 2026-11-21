@@ -1,8 +1,12 @@
 # Partition table for the hardened build (sdkconfig.hardening). The signed
-# bootloader is bigger, so the table moves to 0xE000 and NVS goes after the app.
-# Name,    Type, SubType, Offset,  Size
-phy_init,  data, phy,     0xF000,  0x1000,
-factory,   app,  factory, 0x10000, 6M,
-nvs,       data, nvs,     ,        0x6000,
-signer,    data, nvs,     ,        0x40000,
-nvs_keys,  data, nvs_keys,,        0x1000, encrypted
+# bootloader is bigger, so the table moves to 0xE000 and NVS goes after the apps.
+# Two app slots for updates over Wi-Fi; each update must be signed with the
+# Secure Boot key or the Tab5 refuses it.
+# Name,    Type, SubType, Offset,   Size
+phy_init,  data, phy,     0xF000,   0x1000,
+otadata,   data, ota,     0x10000,  0x2000,
+ota_0,     app,  ota_0,   0x20000,  6M,
+ota_1,     app,  ota_1,   0x620000, 6M,
+nvs,       data, nvs,     ,         0x6000,
+signer,    data, nvs,     ,         0x40000,
+nvs_keys,  data, nvs_keys,,         0x1000, encrypted

@@ -1,0 +1,15 @@
+menu "Torii Companion"
+
+config T5_UPDATE_PUBLISHER
+    string "Update publisher (npub or hex)"
+    default ""
+    help
+        The Nostr key allowed to sign firmware releases for updates over
+        Wi-Fi. Leave empty to turn updates over Wi-Fi off: the Tab5 then
+        only takes new firmware from a computer over USB-C.
+
+config T5_UPDATE_RELAYS
+    string "Relays to look for releases on (comma-separated)"
+    default "wss://nos.lol,wss://relay.damus.io,wss://relay.primal.net"
+
+endmenu

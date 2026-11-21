@@ -39,7 +39,7 @@ With Secure Boot on, the bootloader is flashed on its own, first:
 idf.py -B build_hard -p PORT bootloader-flash && idf.py -B build_hard -p PORT flash monitor
 ```
 
-The hardened build uses a different partition layout (`partitions_hard.csv`, table at 0xE000, because the signed bootloader is bigger), so the old settings and key on the device are not carried over.
+The hardened build uses a different partition layout (`partitions_hard.csv`, table at 0xE000, because the signed bootloader is bigger), so the old settings and key on the device are not carried over. Like the normal layout it has two app slots, so updates over Wi-Fi work.
 
 On first boot the bootloader generates the flash encryption key, encrypts the flash, burns the Secure Boot key digest, and makes and burns a random HMAC key in block KEY4. This takes a minute. Don't unplug it.
 
@@ -53,7 +53,9 @@ Development mode, which is the default in the file, still allows re-flashing:
 idf.py -B build_hard -p PORT encrypted-flash monitor
 ```
 
-When you are happy, change `CONFIG_SECURE_FLASH_ENCRYPTION_MODE_DEVELOPMENT` to `CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE` and flash once more. After that, USB flashing is off for good. This firmware has no over-the-air update yet, so a release-mode device keeps the firmware it has. That is the next piece of work before release mode is practical.
+When you are happy, change `CONFIG_SECURE_FLASH_ENCRYPTION_MODE_DEVELOPMENT` to `CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE` and flash once more. After that, USB flashing is off for good and new firmware only arrives over Wi-Fi ([docs/UPDATES.md](UPDATES.md)).
+
+A hardened Tab5 checks two signatures on every update: the Nostr release event must be signed by the update publisher, and the firmware file itself must be signed with your Secure Boot key (the hardened build signs `build_hard/tab5_signer.bin` for you). Publish that signed file, not one from a normal build, or the Tab5 refuses it with "the file isn't valid firmware for this Tab5". Keep both keys offline.
 
 ## Only want the HMAC key?
 

@@ -1,0 +1,12 @@
+{
+  "name": "torii-release",
+  "version": "0.1.0",
+  "description": "Signs and publishes Torii Companion firmware releases for updates over Wi-Fi (NIP-94).",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "dependencies": {
+    "nostr-tools": "^2.26.1",
+    "ws": "^8.18.0"
+  }
+}

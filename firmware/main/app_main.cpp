@@ -8,6 +8,8 @@
 #include "audio.h"
 #include "camera.h"
 #include "nvs_storage.h"
+#include "ota.h"
+#include "t5/version.h"
 #include "t5/platform.h"
 #include "t5apps.h"
 #include "t5ui.h"
@@ -53,7 +55,7 @@ extern "C" void app_main(void) {
     cfg.flags.sw_rotate = false;  // portrait, as the panel is mounted
     bsp_display_start_with_config(&cfg);
     bsp_display_backlight_on();
-    ESP_LOGI(TAG, "panel: %s", bsp_display_get_panel_ic());
+    ESP_LOGI(TAG, "Torii Companion %s, panel: %s", T5_VERSION, bsp_display_get_panel_ic());
 
     static NvsStorage st;
     if (!st.begin()) {
@@ -91,6 +93,11 @@ extern "C" void app_main(void) {
     svc.mic_stop = audio_mic_stop;
     svc.play = audio_play;
     svc.play_stop = audio_play_stop;
+    svc.update_sink = ota_sink;
+    svc.update = ota_config();
+    svc.restart = ota_restart;
+    svc.diagnostics = device_diagnostics;
+    svc.on_unlocked = ota_confirm;
 
     bsp_display_lock(0);
     ui_start(&svc);
