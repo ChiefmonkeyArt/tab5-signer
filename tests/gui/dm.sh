@@ -28,6 +28,7 @@ tap 360 750; pin 480715; tap 580 1134 1; pin 480715; tap 580 1134 2
 tap 568 245 1.5              # Messages
 shot list
 tap 651 56                   # +
+tap 360 176                  # Chat
 xclip -selection clipboard -loops 1 <"$WORK/npub" &
 sleep 0.3
 tap 360 639; tap 360 759 1.5 # paste, use

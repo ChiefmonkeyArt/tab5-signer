@@ -39,8 +39,15 @@ bool unwrap(const Identity& me, const Event& gift, Event& rumor, std::string& er
 
 }  // namespace nip59
 
+// A conversation is one person (their hex pubkey) or a group: "g:" + 32 hex
+// chars, from the sorted member list. NIP-17 groups are just messages
+// p-tagged to everyone; the member set is the room.
+inline bool is_group_id(const std::string& id) { return id.size() == 34 && id.compare(0, 2, "g:") == 0; }
+constexpr size_t kMaxGroupMembers = 12;  // others, not counting me
+
 struct DmMessage {
     std::string id;  // rumor id
+    std::string from;  // sender hex (shown in groups)
     int64_t at = 0;
     bool mine = false;
     std::string text;
@@ -48,7 +55,9 @@ struct DmMessage {
 };
 
 struct DmThread {
-    std::string peer;  // hex pubkey
+    std::string peer;  // hex pubkey, or a group id
+    bool group = false;
+    std::vector<std::string> members;  // groups: everyone but me
     std::string name;  // from their profile, may be empty
     std::string last_text;
     int64_t last_at = 0;
@@ -78,8 +87,18 @@ class Messenger {
     bool add_contact(const std::string& who, std::string& peer, std::string& err);
     void forget(const std::string& peer);
 
+    // Group chat with 2 to kMaxGroupMembers other people (npub, hex...).
+    // `subject` names it (NIP-17 "subject" tag) and may be empty.
+    bool create_group(const std::vector<std::string>& who, const std::string& subject, std::string& id,
+                      std::string& err);
+    std::vector<std::string> members(const std::string& id) const;  // everyone but me
+    // Renames the group for everyone (sent with a short notice message).
+    bool rename_group(const std::string& id, const std::string& subject, std::string& err);
+
     // Wraps for them and for me, publishes to their message relays (NIP-17
-    // kind 10050) or ours. Blocking, up to ~10 s.
+    // kind 10050) or ours. Blocking, up to ~10 s (longer for big groups).
+    // In a group, true if at least one member got it; `err` then names
+    // anyone it didn't reach.
     bool send(const std::string& peer, const std::string& text, std::string& err);
 
     // Our own kind 10050 list, so other apps know where to send.

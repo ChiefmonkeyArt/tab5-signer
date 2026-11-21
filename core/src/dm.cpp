@@ -128,16 +128,21 @@ struct Messenger::Impl {
     Key32 key{};
 
     struct Thread {
-        std::string name;
+        std::string name;  // people: from their profile; groups: the subject
         int64_t read_at = 0, name_at = 0;
+        std::vector<std::string> members;  // groups only, sorted, without me
         std::vector<DmMessage> msgs;
     };
+    std::map<std::string, std::string> names;  // group members' profile names
+    std::map<std::string, int64_t> names_at;
     std::map<std::string, Thread> threads;
     std::set<std::string> seen;
     std::vector<std::string> relays;
     bool published = false;
     int64_t since = 0;
     std::map<std::string, std::vector<std::string>> peer_relays;
+    bool deliver(const std::string& to, const Event& gift);
+    bool send(const std::string& peer, const std::string& text, const std::string& subject, std::string& err);
 
     std::unique_ptr<RelayPool> inbox, lookup;
 
@@ -184,7 +189,17 @@ struct Messenger::Impl {
         secure_zero(pt.data(), pt.size());
         return true;
     }
-    static std::string tkey(const std::string& peer) { return "msg.t." + peer.substr(0, 8); }
+    static std::string tkey(const std::string& peer) {
+        return is_group_id(peer) ? "msg.t.g" + peer.substr(2, 7) : "msg.t." + peer.substr(0, 8);
+    }
+    std::string group_id(std::vector<std::string> others) const {
+        others.push_back(me_hex);
+        std::sort(others.begin(), others.end());
+        std::string all;
+        for (auto& m : others) all += m + ",";
+        Key32 h = sha256(all);
+        return "g:" + to_hex(h.data(), 16);
+    }
 
     void save_index() {
         Json j(cJSON_CreateObject());
@@ -199,7 +214,19 @@ struct Messenger::Impl {
             cJSON_AddStringToObject(o, "name", kv.second.name.c_str());
             cJSON_AddNumberToObject(o, "read", double(kv.second.read_at));
             cJSON_AddNumberToObject(o, "name_at", double(kv.second.name_at));
+            if (!kv.second.members.empty()) {
+                cJSON* m = cJSON_AddArrayToObject(o, "members");
+                for (auto& x : kv.second.members) cJSON_AddItemToArray(m, cJSON_CreateString(x.c_str()));
+            }
             cJSON_AddItemToArray(t, o);
+        }
+        cJSON* n = cJSON_AddArrayToObject(j.get(), "names");
+        for (auto& kv : names) {
+            cJSON* o = cJSON_CreateObject();
+            cJSON_AddStringToObject(o, "pk", kv.first.c_str());
+            cJSON_AddStringToObject(o, "name", kv.second.c_str());
+            cJSON_AddNumberToObject(o, "at", double(names_at[kv.first]));
+            cJSON_AddItemToArray(n, o);
         }
         store("msg.idx", json_print(j.get()));
     }
@@ -216,6 +243,7 @@ struct Messenger::Impl {
             cJSON_AddStringToObject(o, "id", x.id.c_str());
             cJSON_AddNumberToObject(o, "at", double(x.at));
             cJSON_AddBoolToObject(o, "mine", x.mine);
+            if (!x.from.empty() && is_group_id(peer)) cJSON_AddStringToObject(o, "from", x.from.c_str());
             cJSON_AddStringToObject(o, "text", x.text.c_str());
             cJSON_AddNumberToObject(o, "state", x.state == 0 ? 2 : x.state);  // unsent at shutdown = failed
             cJSON_AddItemToArray(a, o);
@@ -225,6 +253,8 @@ struct Messenger::Impl {
     void load_all() {
         threads.clear();
         seen.clear();
+        names.clear();
+        names_at.clear();
         std::string s;
         if (!load("msg.idx", s)) return;
         Json j = json_parse(s);
@@ -235,10 +265,26 @@ struct Messenger::Impl {
         cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(j.get(), "relays")) if (cJSON_IsString(x))
             rl.push_back(x->valuestring);
         if (!rl.empty()) relays = rl;
+        cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(j.get(), "names")) {
+            std::string pk = json_str(x, "pk");
+            if (pk.size() != 64) continue;
+            names[pk] = json_str(x, "name");
+            names_at[pk] = int64_t(json_num(x, "at"));
+        }
         cJSON_ArrayForEach(x, cJSON_GetObjectItemCaseSensitive(j.get(), "threads")) {
             std::string peer = json_str(x, "peer");
-            if (peer.size() != 64) continue;
+            std::vector<std::string> mem;
+            const cJSON* mm;
+            cJSON_ArrayForEach(mm, cJSON_GetObjectItemCaseSensitive(x, "members")) if (cJSON_IsString(mm) &&
+                                                                                       strlen(mm->valuestring) == 64)
+                mem.push_back(mm->valuestring);
+            if (is_group_id(peer)) {
+                if (mem.size() < 2 || group_id(mem) != peer) continue;
+            } else if (peer.size() != 64) {
+                continue;
+            }
             Thread& t = threads[peer];
+            t.members = mem;
             t.name = json_str(x, "name");
             t.read_at = int64_t(json_num(x, "read"));
             t.name_at = int64_t(json_num(x, "name_at"));
@@ -252,6 +298,7 @@ struct Messenger::Impl {
                 d.id = json_str(m, "id");
                 d.at = int64_t(json_num(m, "at"));
                 d.mine = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(m, "mine"));
+                d.from = d.mine ? me_hex : json_str(m, "from", peer);
                 d.text = json_str(m, "text");
                 d.state = int(json_num(m, "state", 1));
                 seen.insert(d.id);
@@ -371,17 +418,22 @@ struct Messenger::Impl {
                 std::find(others.begin(), others.end(), t[1]) == others.end())
                 others.push_back(t[1]);
         bool mine = r.pubkey == me_hex;
-        std::string peer;
-        if (mine)
-            peer = others.empty() ? me_hex : others[0];
-        else
-            peer = r.pubkey;
-        if ((mine && others.size() > 1) || (!mine && !others.empty())) {
-            T5LOG("dm", "group chats are not supported yet");
+        // Everyone in the room except me: the sender plus every p tag.
+        if (!mine && std::find(others.begin(), others.end(), r.pubkey) == others.end()) others.push_back(r.pubkey);
+        std::sort(others.begin(), others.end());
+        for (auto& o : others)
+            if (o.size() != 64) return;
+        if (others.size() > kMaxGroupMembers) {
+            T5LOG("dm", "skipped a group message with %u people", unsigned(others.size()));
             return;
         }
+        bool group = others.size() > 1;
+        std::string peer = group ? group_id(others) : others.empty() ? me_hex : others[0];
+        std::string subject = r.tag_value("subject");
+        if (subject.size() > 64) subject = subject.substr(0, 64);
         DmMessage m;
         m.id = r.id;
+        m.from = r.pubkey;
         m.at = r.created_at;
         m.mine = mine;
         m.state = 1;
@@ -393,14 +445,29 @@ struct Messenger::Impl {
             if (!open || seen.count(m.id)) return;
             seen.insert(m.id);
             new_thread = !threads.count(peer);
-            auto& msgs = threads[peer].msgs;
+            Thread& th = threads[peer];
+            if (group) {
+                th.members = others;
+                // Newest subject wins (NIP-17).
+                if (!subject.empty() && r.created_at >= th.name_at) {
+                    th.name = subject;
+                    th.name_at = r.created_at;
+                    save_index();
+                }
+            }
+            auto& msgs = th.msgs;
             auto pos = std::upper_bound(msgs.begin(), msgs.end(), m,
                                         [](const DmMessage& a, const DmMessage& b) { return a.at < b.at; });
             msgs.insert(pos, m);
             save_thread(peer);
             if (new_thread) save_index();
         }
-        if (new_thread) want_name(peer);
+        if (new_thread) {
+            if (group)
+                for (auto& o : others) want_name(o);
+            else
+                want_name(peer);
+        }
         changed();
     }
 
@@ -445,10 +512,20 @@ struct Messenger::Impl {
             if (name.size() > 48) name = name.substr(0, 48);
             {
                 std::lock_guard<std::recursive_mutex> l(mu);
+                if (!open) continue;
+                bool any = false;
                 auto it = threads.find(peer);
-                if (!open || it == threads.end() || p.created_at <= it->second.name_at) continue;
-                it->second.name = name;
-                it->second.name_at = p.created_at;
+                if (it != threads.end() && p.created_at > it->second.name_at) {
+                    it->second.name = name;
+                    it->second.name_at = p.created_at;
+                    any = true;
+                }
+                if (p.created_at > names_at[peer]) {  // for showing who said what in groups
+                    names[peer] = name;
+                    names_at[peer] = p.created_at;
+                    any = true;
+                }
+                if (!any) continue;
                 save_index();
             }
             changed();
@@ -492,8 +569,14 @@ bool Messenger::open(const std::vector<std::string>& relays, std::string& err,
         std::lock_guard<std::recursive_mutex> l(d_->mu);
         d_->since = now;
         d_->save_index();
-        for (auto& kv : d_->threads)
-            if (kv.second.name.empty()) d_->want_names.push_back(kv.first);
+        for (auto& kv : d_->threads) {
+            if (is_group_id(kv.first)) {
+                for (auto& m : kv.second.members)
+                    if (!d_->names.count(m) || d_->names[m].empty()) d_->want_names.push_back(m);
+            } else if (kv.second.name.empty()) {
+                d_->want_names.push_back(kv.first);
+            }
+        }
     }
     d_->worker = std::thread([this] { d_->work(); });
     return true;
@@ -532,6 +615,8 @@ std::vector<DmThread> Messenger::threads() const {
     for (auto& kv : d_->threads) {
         DmThread t;
         t.peer = kv.first;
+        t.group = is_group_id(kv.first);
+        t.members = kv.second.members;
         t.name = name_of(kv.first);
         if (!kv.second.msgs.empty()) {
             t.last_text = kv.second.msgs.back().text;
@@ -571,6 +656,28 @@ std::string Messenger::name_of(const std::string& peer) const {
     std::lock_guard<std::recursive_mutex> l(d_->mu);
     if (peer == d_->me_hex) return "Note to self";
     auto it = d_->threads.find(peer);
+    if (is_group_id(peer)) {
+        if (it == d_->threads.end()) return "Group";
+        if (!it->second.name.empty()) return it->second.name;
+        // "Alice, Bob +2"
+        std::string s;
+        size_t shown = 0;
+        for (auto& m : it->second.members) {
+            if (shown == 2) break;
+            auto n = d_->names.find(m);
+            Key32 k;
+            std::string one = n != d_->names.end() && !n->second.empty() ? n->second
+                              : from_hex32(m, k)                         ? short_npub(k)
+                                                                         : m.substr(0, 8);
+            s += (shown++ ? ", " : "") + one;
+        }
+        if (it->second.members.size() > shown) s += " +" + std::to_string(it->second.members.size() - shown);
+        return s;
+    }
+    if (it == d_->threads.end()) {
+        auto n = d_->names.find(peer);
+        if (n != d_->names.end() && !n->second.empty()) return n->second;
+    }
     if (it != d_->threads.end() && !it->second.name.empty()) return it->second.name;
     Key32 k;
     return from_hex32(peer, k) ? short_npub(k) : peer;
@@ -608,71 +715,183 @@ void Messenger::forget(const std::string& peer) {
     d_->save_index();
 }
 
+// Publishes one gift wrap where `to` reads messages (their kind 10050), else
+// on our own relays.
+bool Messenger::Impl::deliver(const std::string& to, const Event& gift) {
+    std::vector<std::string> theirs;
+    {
+        std::lock_guard<std::recursive_mutex> l(mu);
+        auto it = peer_relays.find(to);
+        if (it != peer_relays.end()) theirs = it->second;
+    }
+    if (theirs.empty() && to != me_hex) {
+        Event e;
+        if (latest(10050, to, e)) theirs = relay_tags(e);
+        if (theirs.size() > 3) theirs.resize(3);
+        std::lock_guard<std::recursive_mutex> l(mu);
+        if (!theirs.empty()) peer_relays[to] = theirs;
+    }
+    if (theirs.empty()) return publish_wait(*inbox, gift, 10000);
+    RelayPool out;
+    setup_pool(out);
+    out.set_relays(theirs);
+    bool ok = publish_wait(out, gift, 10000);
+    out.stop();
+    return ok;
+}
+
 bool Messenger::send(const std::string& peer, const std::string& text, std::string& err) {
+    return d_->send(peer, text, "", err);
+}
+
+bool Messenger::Impl::send(const std::string& peer, const std::string& text, const std::string& subject,
+                           std::string& err) {
+    err.clear();
+    bool group = is_group_id(peer);
+    std::string sub = subject;
     Key32 to;
-    if (!from_hex32(peer, to) || text.empty()) {
+    if ((!group && !from_hex32(peer, to)) || text.empty()) {
         err = "nothing to send";
         return false;
     }
-    Event r, gift_them, gift_me;
+    Event r, gift_me;
+    std::vector<std::pair<std::string, Event>> gifts;  // recipient hex, wrap
     {
-        std::lock_guard<std::recursive_mutex> l(d_->mu);
-        if (!d_->open) {
+        std::lock_guard<std::recursive_mutex> l(mu);
+        if (!open) {
             err = "locked";
             return false;
         }
-        r = nip59::rumor(d_->me.pub, 14, {{"p", peer}}, text);
-        if (!nip59::wrap(d_->me, r, to, gift_them, err)) return false;
-        if (peer != d_->me_hex && !nip59::wrap(d_->me, r, d_->me.pub, gift_me, err)) return false;
+        std::vector<std::string> who;
+        if (group) {
+            auto it = threads.find(peer);
+            if (it == threads.end() || it->second.members.size() < 2) {
+                err = "No such group";
+                return false;
+            }
+            who = it->second.members;
+            // Keep the name on every message so people added later, and
+            // apps that missed the rename, still show it.
+            if (sub.empty()) sub = it->second.name;
+        } else {
+            who = {peer};
+        }
+        std::vector<std::vector<std::string>> tags;
+        for (auto& w : who) tags.push_back({"p", w});
+        if (!sub.empty()) tags.push_back({"subject", sub});
+        r = nip59::rumor(me.pub, 14, tags, text);
+        for (auto& w : who) {
+            Key32 k;
+            Event g;
+            if (!from_hex32(w, k) || !nip59::wrap(me, r, k, g, err)) return false;
+            gifts.push_back({w, g});
+        }
+        if (peer != me_hex && !nip59::wrap(me, r, me.pub, gift_me, err)) return false;
         DmMessage m;
         m.id = r.id;
+        m.from = me_hex;
         m.at = r.created_at;
         m.mine = true;
         m.text = text;
         m.state = 0;
-        d_->seen.insert(r.id);
-        d_->threads[peer].msgs.push_back(m);
-    }
-    d_->changed();
-
-    // Where they read messages (their kind 10050), else our own relays.
-    std::vector<std::string> theirs;
-    {
-        std::lock_guard<std::recursive_mutex> l(d_->mu);
-        auto it = d_->peer_relays.find(peer);
-        if (it != d_->peer_relays.end()) theirs = it->second;
-    }
-    if (theirs.empty() && peer != d_->me_hex) {
-        Event e;
-        if (d_->latest(10050, peer, e)) theirs = Impl::relay_tags(e);
-        if (theirs.size() > 3) theirs.resize(3);
-        std::lock_guard<std::recursive_mutex> l(d_->mu);
-        if (!theirs.empty()) d_->peer_relays[peer] = theirs;
-    }
-    bool ok;
-    if (theirs.empty()) {
-        ok = d_->publish_wait(*d_->inbox, gift_them, 10000);
-    } else {
-        RelayPool out;
-        d_->setup_pool(out);
-        out.set_relays(theirs);
-        ok = d_->publish_wait(out, gift_them, 10000);
-        out.stop();
-    }
-    if (ok && !gift_me.id.empty()) d_->publish_wait(*d_->inbox, gift_me, 8000);  // our copy, best effort
-    {
-        std::lock_guard<std::recursive_mutex> l(d_->mu);
-        auto it = d_->threads.find(peer);
-        if (it != d_->threads.end()) {
-            for (auto& m : it->second.msgs)
-                if (m.id == r.id) m.state = ok ? 1 : 2;
-            d_->save_thread(peer);
-            d_->save_index();
+        seen.insert(r.id);
+        Thread& th = threads[peer];
+        th.msgs.push_back(m);
+        if (!subject.empty()) {
+            th.name = sub;
+            th.name_at = r.created_at;
         }
     }
-    d_->changed();
-    if (!ok) err = "No relay took the message. Check Wi-Fi.";
+    changed();
+
+    // A few at a time, so a big group doesn't take minutes or all the memory.
+    std::vector<char> got(gifts.size(), 0);
+    for (size_t i = 0; i < gifts.size(); i += 4) {
+        std::vector<std::thread> ts;
+        for (size_t j = i; j < gifts.size() && j < i + 4; j++)
+            ts.emplace_back([this, &gifts, &got, j] { got[j] = deliver(gifts[j].first, gifts[j].second); });
+        for (auto& t : ts) t.join();
+    }
+    size_t n_ok = std::count(got.begin(), got.end(), 1);
+    bool ok = n_ok > 0;
+    if (ok && !gift_me.id.empty()) publish_wait(*inbox, gift_me, 8000);  // our copy, best effort
+    {
+        std::lock_guard<std::recursive_mutex> l(mu);
+        auto it = threads.find(peer);
+        if (it != threads.end()) {
+            for (auto& m : it->second.msgs)
+                if (m.id == r.id) m.state = ok ? 1 : 2;
+            save_thread(peer);
+            save_index();
+        }
+    }
+    changed();
+    if (!ok)
+        err = "No relay took the message. Check Wi-Fi.";
+    else if (n_ok < gifts.size())
+        err = "Not delivered to " + std::to_string(gifts.size() - n_ok) + " of " + std::to_string(gifts.size()) +
+              " people";
     return ok;
+}
+
+bool Messenger::create_group(const std::vector<std::string>& who, const std::string& subject, std::string& id,
+                             std::string& err) {
+    std::vector<std::string> others;
+    for (auto& w : who) {
+        std::string s = w;
+        while (!s.empty() && isspace(uint8_t(s.back()))) s.pop_back();
+        while (!s.empty() && isspace(uint8_t(s.front()))) s.erase(0, 1);
+        if (s.rfind("nostr:", 0) == 0) s = s.substr(6);
+        Key32 k;
+        if (!parse_pubkey(s, k) || !xonly_valid(k)) {
+            err = "Not a Nostr public key (npub)";
+            return false;
+        }
+        others.push_back(to_hex(k.data(), 32));
+    }
+    std::lock_guard<std::recursive_mutex> l(d_->mu);
+    if (!d_->open) {
+        err = "locked";
+        return false;
+    }
+    others.erase(std::remove(others.begin(), others.end(), d_->me_hex), others.end());
+    std::sort(others.begin(), others.end());
+    others.erase(std::unique(others.begin(), others.end()), others.end());
+    if (others.size() < 2) {
+        err = "Add at least two other people";
+        return false;
+    }
+    if (others.size() > kMaxGroupMembers) {
+        err = "Up to " + std::to_string(kMaxGroupMembers) + " people per group";
+        return false;
+    }
+    id = d_->group_id(others);
+    Impl::Thread& t = d_->threads[id];
+    t.members = others;
+    std::string sub = subject.substr(0, 64);
+    if (!sub.empty() && t.name.empty()) {
+        t.name = sub;
+        t.name_at = platform_unix_time();
+    }
+    d_->save_thread(id);
+    d_->save_index();
+    for (auto& o : others) d_->want_name(o);
+    return true;
+}
+
+std::vector<std::string> Messenger::members(const std::string& id) const {
+    std::lock_guard<std::recursive_mutex> l(d_->mu);
+    auto it = d_->threads.find(id);
+    return it == d_->threads.end() ? std::vector<std::string>{} : it->second.members;
+}
+
+bool Messenger::rename_group(const std::string& id, const std::string& subject, std::string& err) {
+    std::string sub = subject.substr(0, 64);
+    if (!is_group_id(id) || sub.empty()) {
+        err = "Give the group a name";
+        return false;
+    }
+    return d_->send(id, "Renamed the group to \"" + sub + "\"", sub, err);
 }
 
 std::vector<std::string> Messenger::relays() const {
