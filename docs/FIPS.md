@@ -29,7 +29,7 @@ Tab5 (microfips leaf) --UDP--> FIPS daemon --mesh--> FIPS daemon <--UDP-- other 
 | Part | Where |
 | --- | --- |
 | Rust node, C API (`t5fips_start/send/state/stop`) | `fips/src/lib.rs` |
-| Fragments: 120-byte chunks, stop-and-wait acks | `fips/src/frame.rs` |
+| Fragments: 120-byte chunks, 8 in flight, any order | `fips/src/frame.rs` |
 | C++ wrapper (stub without `T5_HAVE_FIPS`) | `core/include/t5/fips.h`, `core/src/fips.cpp` |
 | FIPS first, relays second | `core/src/dm.cpp` (`Messenger::set_fips`) |
 | Settings > FIPS mesh screen | `ui/src/fips_ui.cpp` |
@@ -97,11 +97,17 @@ FIPSD=/path/to/fips tests/gui/fips.sh                      # simulator screens
 
 ## Limits
 
-- Messages are split into 120-byte fragments sent one at a time, because the
-  microfips node uses a 256-byte link frame buffer. A 4 KB message takes about
-  75 ms on localhost. A larger buffer or windowed sending upstream would help.
-- A node holds one inbound session at a time (10 s drain window), so groups or
-  several people sending at once may fall back to relays.
+- Messages are split into 120-byte fragments because the microfips node uses
+  a 256-byte link frame buffer. Up to 8 are in flight at once; a fragment
+  still unacknowledged after three later ones were acknowledged is resent
+  straight away, others after 700 ms. On localhost 4 KB takes about 12 ms and
+  16 KB about 30 ms. A bigger buffer upstream would mean fewer, larger
+  fragments.
+- Each sender gets its own inbound session (up to 8 at once, least recently
+  used dropped first), so several people can send to the Tab5 at the same
+  time.
+- The local test daemon drops roughly 1 datagram in 70 under bursts; the
+  fast resend covers it.
 - Relay fallback waits up to 8 s for the FIPS attempt first.
 - A node restarted with the same key can take over 10 s to relink while the
   daemon drops the old link.

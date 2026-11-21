@@ -47,11 +47,17 @@ pub const STATE_UP: i32 = 2;
 const FRAG_RETRY_MS: u64 = 700;
 /// FSP session setup is retried this often while waiting for the ack.
 const SETUP_RETRY_MS: u64 = 1500;
-/// Idle poll so queued sends start promptly.
-const IDLE_POLL_MS: u64 = 25;
+/// Idle poll so queued sends start promptly. Cheap: the UDP receive loop
+/// already wakes every millisecond.
+const IDLE_POLL_MS: u64 = 5;
+/// Node thread stack (release builds need under 16 KB).
 const STACK_KB: usize = 32;
 /// At most this many outbound sessions are kept.
 const MAX_OUT: usize = 8;
+/// At most this many inbound sessions (one per sender) are kept.
+const MAX_IN: usize = 8;
+/// Fragments in flight before waiting for acks.
+const WINDOW: usize = 8;
 
 // ---------------------------------------------------------------- helpers
 
@@ -181,10 +187,76 @@ struct Job {
     id: u32,
     data: Vec<u8>,
     total: usize,
-    next: usize,
-    sent_at: Option<Instant>,
+    /// Per fragment: acknowledged, and when it was last sent.
+    acked: Vec<bool>,
+    sent: Vec<Option<Instant>>,
+    /// Acks seen for fragments sent after this one, and whether it was
+    /// already resent early because of them (fast retransmit).
+    later: Vec<u8>,
+    fast: Vec<bool>,
+    left: usize,
     deadline: Instant,
     reply: mpsc::Sender<bool>,
+}
+
+impl Job {
+    fn new(to: [u8; 32], data: Vec<u8>, deadline: Instant, reply: mpsc::Sender<bool>) -> Self {
+        let total = frame::frag_count(data.len());
+        Self {
+            to,
+            id: OsRng.next_u32(),
+            data,
+            total,
+            acked: vec![false; total],
+            sent: vec![None; total],
+            later: vec![0; total],
+            fast: vec![false; total],
+            left: total,
+            deadline,
+            reply,
+        }
+    }
+
+    /// Records an ack. A fragment still unacknowledged after three later
+    /// ones were acknowledged is taken as lost and resent once, at once.
+    fn ack(&mut self, i: usize) {
+        if self.acked[i] {
+            return;
+        }
+        self.acked[i] = true;
+        self.left -= 1;
+        let Some(t) = self.sent[i] else { return };
+        for j in 0..self.total {
+            if self.acked[j] || self.fast[j] || !self.sent[j].is_some_and(|s| s < t) {
+                continue;
+            }
+            self.later[j] += 1;
+            if self.later[j] >= 3 {
+                self.fast[j] = true;
+                self.sent[j] = None;
+            }
+        }
+    }
+
+    /// The next fragment to send now: never sent, or its ack is overdue,
+    /// with at most WINDOW fragments waiting for acks.
+    fn next_due(&self, now: Instant) -> Option<usize> {
+        let retry = Duration::from_millis(FRAG_RETRY_MS);
+        let waiting = (0..self.total)
+            .filter(|&i| !self.acked[i] && self.sent[i].is_some_and(|t| now < t + retry))
+            .count();
+        if waiting >= WINDOW {
+            return None;
+        }
+        (0..self.total).find(|&i| !self.acked[i] && self.sent[i].is_none_or(|t| now >= t + retry))
+    }
+}
+
+/// One inbound session, keyed by the sender's FIPS node address.
+struct In {
+    addr: [u8; 16],
+    h: Box<FspDualHandler<Inbox, 2048>>,
+    used: Instant,
 }
 
 struct Out {
@@ -223,7 +295,8 @@ struct Shared {
 struct T5Handler {
     nsec: [u8; 32],
     me: [u8; 16],
-    resp: FspDualHandler<Inbox, 2048>,
+    daemon_x: [u8; 32],
+    ins: Vec<In>,
     outs: Vec<Out>,
     job: Option<Job>,
     shared: Arc<Shared>,
@@ -312,23 +385,20 @@ impl T5Handler {
             }
             FspInitiatorState::Established => {
                 let job = self.job.as_mut().unwrap();
-                let due = job
-                    .sent_at
-                    .is_none_or(|t| now >= t + Duration::from_millis(FRAG_RETRY_MS));
-                if !due {
+                let Some(idx) = job.next_due(now) else {
                     return HandleResult::None;
-                }
+                };
                 let Some((_, k_send)) = o.fsp.session_keys() else {
                     return HandleResult::None;
                 };
                 let h = Header {
                     kind: frame::KIND_FRAG,
                     id: job.id,
-                    idx: job.next as u8,
+                    idx: idx as u8,
                     total: job.total as u8,
                 };
                 let mut plain = [0u8; frame::HEADER + frame::CHUNK];
-                let Some(pn) = frame::write(h, frame::chunk(&job.data, job.next), &mut plain)
+                let Some(pn) = frame::write(h, frame::chunk(&job.data, idx), &mut plain)
                 else {
                     return HandleResult::None;
                 };
@@ -343,8 +413,8 @@ impl T5Handler {
                 }
                 resp[..SESSION_DATAGRAM_BODY_SIZE].copy_from_slice(&body);
                 resp[SESSION_DATAGRAM_BODY_SIZE..total].copy_from_slice(&pkt[..n]);
-                job.sent_at = Some(now);
-                dbg_log!("out: fragment {}/{} ({} bytes)", job.next + 1, job.total, total);
+                job.sent[idx] = Some(now);
+                dbg_log!("out: fragment {}/{} ({} bytes)", idx + 1, job.total, total);
                 HandleResult::SendDatagram(total)
             }
         }
@@ -411,14 +481,10 @@ impl T5Handler {
                 };
                 let x = o.x;
                 if let Some(job) = self.job.as_mut() {
-                    if h.kind == frame::KIND_ACK
-                        && job.to == x
-                        && h.id == job.id
-                        && h.idx as usize == job.next
-                    {
-                        job.next += 1;
-                        job.sent_at = None;
-                        if job.next >= job.total {
+                    let i = h.idx as usize;
+                    if h.kind == frame::KIND_ACK && job.to == x && h.id == job.id && i < job.total {
+                        job.ack(i);
+                        if job.left == 0 {
                             self.finish(true);
                         }
                         return self.drive(resp);
@@ -430,19 +496,64 @@ impl T5Handler {
         }
     }
 
+    /// Hands completed inbound messages to the app, with the sender key
+    /// each session proved in its handshake.
     fn deliver_inbound(&mut self) {
-        if self.resp.app.done.is_empty() {
-            return;
+        for i in &mut self.ins {
+            if i.h.app.done.is_empty() {
+                continue;
+            }
+            let from = i
+                .h
+                .fsp_session
+                .initiator_pub()
+                .and_then(|p| noise::parity_normalize(&p)[1..].try_into().ok())
+                .unwrap_or([0u8; 32]);
+            for m in std::mem::take(&mut i.h.app.done) {
+                (self.on_recv)(from, &m);
+            }
         }
-        let from = self
-            .resp
-            .fsp_session
-            .initiator_pub()
-            .and_then(|p| noise::parity_normalize(&p)[1..].try_into().ok())
-            .unwrap_or([0u8; 32]);
-        for m in std::mem::take(&mut self.resp.app.done) {
-            (self.on_recv)(from, &m);
+    }
+
+    /// The inbound session for a datagram's sender. A session setup from a
+    /// new sender gets a fresh responder (dropping the least recently used
+    /// one when full); other traffic only goes to an existing one.
+    fn in_index(&mut self, payload: &[u8]) -> Option<usize> {
+        if payload.len() <= SESSION_DATAGRAM_BODY_SIZE {
+            return None;
         }
+        let src: [u8; 16] = payload[3..19].try_into().ok()?;
+        if let Some(i) = self.ins.iter().position(|r| r.addr == src) {
+            return Some(i);
+        }
+        if payload[SESSION_DATAGRAM_BODY_SIZE] & 0x0F != 0x01 {
+            return None;
+        }
+        if self.ins.len() >= MAX_IN {
+            let (i, _) = self.ins.iter().enumerate().min_by_key(|(_, r)| r.used)?;
+            self.ins.remove(i);
+        }
+        let mut h = FspDualHandler::<Inbox, 2048>::new_responder(
+            self.nsec,
+            random32(),
+            [0u8; 8],
+            Inbox::default(),
+        );
+        h.set_link_pubkey(self.daemon_x);
+        self.ins.push(In { addr: src, h: Box::new(h), used: Instant::now() });
+        Some(self.ins.len() - 1)
+    }
+
+    /// True when the current job has a fragment to send right now.
+    fn send_due(&self) -> bool {
+        let Some(job) = self.job.as_ref() else {
+            return !self.shared.queue.lock().unwrap().is_empty();
+        };
+        let established = self
+            .outs
+            .iter()
+            .any(|o| o.x == job.to && o.fsp.state() == FspInitiatorState::Established);
+        established && job.next_due(Instant::now()).is_some()
     }
 }
 
@@ -461,14 +572,21 @@ impl NodeHandler for T5Handler {
             }
             _ => {}
         }
-        self.resp.on_event_default(event);
+        for i in &mut self.ins {
+            i.h.on_event_default(event);
+        }
     }
 
     fn on_message(&mut self, msg_type: u8, payload: &[u8], resp: &mut [u8]) -> HandleResult {
-        let r = self.resp.on_message(msg_type, payload, resp);
-        self.deliver_inbound();
-        if r != HandleResult::None {
-            return r;
+        if msg_type == wire::MSG_SESSION_DATAGRAM {
+            if let Some(i) = self.in_index(payload) {
+                self.ins[i].used = Instant::now();
+                let r = self.ins[i].h.on_message(msg_type, payload, resp);
+                self.deliver_inbound();
+                if r != HandleResult::None {
+                    return r;
+                }
+            }
         }
         if msg_type == wire::MSG_SESSION_DATAGRAM {
             return self.on_out(payload, resp);
@@ -477,17 +595,19 @@ impl NodeHandler for T5Handler {
     }
 
     fn poll_at(&self) -> Option<Instant> {
-        let soon = Instant::now() + Duration::from_millis(IDLE_POLL_MS);
-        Some(match self.resp.poll_at() {
-            Some(t) => t.min(soon),
-            None => soon,
-        })
+        let now = Instant::now();
+        if self.send_due() {
+            return Some(now); // keep the window full
+        }
+        let soon = now + Duration::from_millis(IDLE_POLL_MS);
+        Some(self.ins.iter().filter_map(|i| i.h.poll_at()).fold(soon, |a, t| a.min(t)))
     }
 
     fn on_tick(&mut self, resp: &mut [u8]) -> HandleResult {
-        if let Some(t) = self.resp.poll_at() {
-            if Instant::now() >= t {
-                let r = self.resp.on_tick(resp);
+        let now = Instant::now();
+        for i in &mut self.ins {
+            if i.h.poll_at().is_some_and(|t| now >= t) {
+                let r = i.h.on_tick(resp);
                 if r != HandleResult::None {
                     return r;
                 }
@@ -553,16 +673,8 @@ impl Runtime {
             return false;
         }
         let (tx, rx) = mpsc::channel();
-        let job = Job {
-            to,
-            id: OsRng.next_u32(),
-            total: frame::frag_count(data.len()),
-            data: data.to_vec(),
-            next: 0,
-            sent_at: None,
-            deadline: Instant::now() + Duration::from_millis(timeout.as_millis() as u64),
-            reply: tx,
-        };
+        let deadline = Instant::now() + Duration::from_millis(timeout.as_millis() as u64);
+        let job = Job::new(to, data.to_vec(), deadline, tx);
         self.shared.queue.lock().unwrap().push_back(job);
         // The node thread always answers before the job deadline; the
         // extra second covers queueing behind another job.
@@ -588,13 +700,11 @@ impl Drop for Runtime {
 
 fn run(nsec: [u8; 32], daemon_x: [u8; 32], udp: Udp, shared: Arc<Shared>, on_recv: RecvFn) {
     let me = node_addr(&x_only(&nsec).unwrap());
-    let mut resp =
-        FspDualHandler::<Inbox, 2048>::new_responder(nsec, random32(), [0u8; 8], Inbox::default());
-    resp.set_link_pubkey(daemon_x);
     let mut handler = T5Handler {
         nsec,
         me,
-        resp,
+        daemon_x,
+        ins: Vec::new(),
         outs: Vec::new(),
         job: None,
         shared: shared.clone(),
@@ -733,16 +843,8 @@ pub unsafe extern "C" fn t5fips_send(
         r.shared.clone()
     };
     let (tx, rx) = mpsc::channel();
-    shared_send.queue.lock().unwrap().push_back(Job {
-        to,
-        id: OsRng.next_u32(),
-        total: frame::frag_count(len),
-        data: data.to_vec(),
-        next: 0,
-        sent_at: None,
-        deadline: Instant::now() + Duration::from_millis(timeout_ms as u64),
-        reply: tx,
-    });
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
+    shared_send.queue.lock().unwrap().push_back(Job::new(to, data.to_vec(), deadline, tx));
     let wait = std::time::Duration::from_millis(timeout_ms as u64 + 1000);
     rx.recv_timeout(wait).unwrap_or(false) as i32
 }

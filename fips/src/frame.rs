@@ -2,9 +2,11 @@
 //!
 //! A leaf's link frame has to fit the microfips Node's 256-byte frame
 //! buffer (send_session_datagram), which leaves room for roughly 140 bytes
-//! of application data per FSP datagram. Nostr events are larger, so a message is split into numbered fragments and each one is
-//! acknowledged before the next is sent (stop-and-wait). Slow, but simple,
-//! and it works over any FIPS path.
+//! of application data per FSP datagram. Nostr events are larger, so a
+//! message is split into numbered fragments and each one is
+//! acknowledged. The sender keeps a small window of fragments in flight and
+//! resends any that are not acknowledged in time; the receiver accepts them
+//! in any order.
 //!
 //! Frame layout (10-byte header):
 //!   0..2  b"T5"
@@ -80,16 +82,15 @@ pub fn chunk(data: &[u8], idx: usize) -> &[u8] {
     &data[a..b]
 }
 
-/// Reassembles one message at a time from one sender. Fragments must
-/// arrive in order (the sender waits for each ack); a repeated fragment is
-/// acknowledged again but stored once.
+/// Reassembles one message at a time from one sender. Fragments may
+/// arrive in any order (the sender keeps a window of them in flight); each
+/// one is acknowledged, a repeat is acknowledged again but stored once.
 #[derive(Default)]
 pub struct Reassembly {
     id: u32,
-    next: usize,
-    total: usize,
-    buf: Vec<u8>,
-    /// Recently completed ids, so a retransmitted last fragment (lost ack)
+    parts: Vec<Option<Vec<u8>>>,
+    have: usize,
+    /// Recently completed ids, so a retransmitted fragment (lost ack)
     /// does not deliver the message twice.
     done: Vec<u32>,
 }
@@ -99,7 +100,7 @@ pub enum Accept {
     Ack,
     /// Acknowledge; this fragment completed a message.
     Complete(Vec<u8>),
-    /// Out of order: do not acknowledge, the sender will retry.
+    /// Not acceptable: do not acknowledge, the sender will retry.
     Drop,
 }
 
@@ -108,35 +109,34 @@ impl Reassembly {
         if self.done.contains(&h.id) {
             return Accept::Ack;
         }
-        if h.idx == 0 && (h.id != self.id || self.next != 1 || self.total == 0) {
+        if body.len() > CHUNK {
+            return Accept::Drop;
+        }
+        if self.parts.is_empty() || h.id != self.id || h.total as usize != self.parts.len() {
             // A new message (or a restart of the current one).
             self.id = h.id;
-            self.next = 0;
-            self.total = h.total as usize;
-            self.buf.clear();
-        }
-        if h.id != self.id || h.total as usize != self.total {
-            return Accept::Drop;
+            self.parts = vec![None; h.total as usize];
+            self.have = 0;
         }
         let idx = h.idx as usize;
-        if idx + 1 == self.next {
-            return Accept::Ack; // duplicate of the last fragment
-        }
-        if idx != self.next {
+        // Every fragment but the last is a full chunk.
+        if idx + 1 < self.parts.len() && body.len() != CHUNK {
             return Accept::Drop;
         }
-        self.buf.extend_from_slice(body);
-        self.next += 1;
-        if self.next < self.total {
+        if self.parts[idx].is_none() {
+            self.parts[idx] = Some(body.to_vec());
+            self.have += 1;
+        }
+        if self.have < self.parts.len() {
             return Accept::Ack;
         }
         self.done.push(h.id);
         if self.done.len() > 16 {
             self.done.remove(0);
         }
-        self.total = 0;
-        self.next = 0;
-        Accept::Complete(core::mem::take(&mut self.buf))
+        self.have = 0;
+        let m = core::mem::take(&mut self.parts).into_iter().flatten().flatten().collect();
+        Accept::Complete(m)
     }
 }
 
@@ -179,12 +179,28 @@ mod tests {
     }
 
     #[test]
-    fn out_of_order_is_dropped() {
-        let data = vec![1u8; 450];
+    fn out_of_order_reassembles() {
+        let data: Vec<u8> = (0..1000u32).map(|i| (i * 7) as u8).collect();
         let fs = frags(1, &data);
         let mut r = Reassembly::default();
-        let (h, b) = parse(&fs[1]).unwrap();
-        assert!(matches!(r.accept(h, b), Accept::Drop));
+        let mut got = None;
+        for i in [3usize, 0, 8, 1, 2, 7, 5, 4, 6, 3] {
+            let (h, b) = parse(&fs[i]).unwrap();
+            match r.accept(h, b) {
+                Accept::Complete(m) => got = Some(m),
+                Accept::Ack => {}
+                Accept::Drop => panic!("drop at {i}"),
+            }
+        }
+        assert_eq!(got.unwrap(), data);
+    }
+
+    #[test]
+    fn short_middle_fragment_is_dropped() {
+        let fs = frags(2, &[1u8; 300]);
+        let (h, _) = parse(&fs[0]).unwrap();
+        let mut r = Reassembly::default();
+        assert!(matches!(r.accept(h, &[1u8; 10]), Accept::Drop));
     }
 
     #[test]
