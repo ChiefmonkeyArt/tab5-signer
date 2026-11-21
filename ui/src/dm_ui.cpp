@@ -551,7 +551,7 @@ static void bubble(lv_obj_t* list, const DmMessage& m, bool show_from) {
     lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
     // Short messages hug their text; long ones wrap at the bubble's width.
     lv_point_t sz;
-    lv_text_get_size(&sz, m.text.c_str(), &t5_font_28, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    lv_text_get_size(&sz, tidy_text(m.text).c_str(), &t5_font_28, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
     lv_obj_set_width(t, sz.x > 472 ? 472 : LV_SIZE_CONTENT);
 
     std::string meta = when(m.at);

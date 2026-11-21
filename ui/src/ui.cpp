@@ -72,9 +72,26 @@ lv_obj_t* screen() {
 
 void show(lv_obj_t* scr) { lv_screen_load_anim(scr, LV_SCR_LOAD_ANIM_FADE_IN, 120, 0, true); }
 
+std::string tidy_text(const std::string& t) {
+    std::string out;
+    out.reserve(t.size());
+    for (size_t i = 0; i < t.size();) {
+        uint8_t b = uint8_t(t[i]);
+        size_t n = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : (b >> 3) == 30 ? 4 : 1;
+        if (i + n > t.size()) n = 1;
+        uint32_t cp = n == 1 ? b : b & (0xFF >> (n + 1));
+        for (size_t k = 1; k < n; k++) cp = (cp << 6) | (uint8_t(t[i + k]) & 0x3F);
+        bool drop = cp == 0x200D || cp == 0xFE0E || cp == 0xFE0F || cp == 0x20E3 ||
+                    (cp >= 0x1F3FB && cp <= 0x1F3FF) || (cp >= 0xE0020 && cp <= 0xE007F);
+        if (!drop) out.append(t, i, n);
+        i += n;
+    }
+    return out;
+}
+
 lv_obj_t* label(lv_obj_t* p, const std::string& t, const lv_font_t* f, lv_color_t c) {
     lv_obj_t* l = lv_label_create(p);
-    lv_label_set_text(l, t.c_str());
+    lv_label_set_text(l, tidy_text(t).c_str());
     lv_obj_set_style_text_font(l, f, 0);
     lv_obj_set_style_text_color(l, c, 0);
     return l;

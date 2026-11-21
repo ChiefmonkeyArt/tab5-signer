@@ -100,6 +100,10 @@ lv_obj_t* screen();  // new blank screen with the app background
 lv_obj_t* header(lv_obj_t* scr, const char* title, std::function<void()> on_back);
 lv_obj_t* content(lv_obj_t* scr);  // scrolling column under the header
 lv_obj_t* card(lv_obj_t* parent);
+// Drops the invisible parts of emoji sequences (variation selectors, joiners,
+// skin tones, keycaps, flag tags) that would draw as boxes. A family emoji
+// shows as its people side by side. label() and toast() do this already.
+std::string tidy_text(const std::string& text);
 lv_obj_t* label(lv_obj_t* parent, const std::string& text, const lv_font_t* font, lv_color_t color);
 lv_obj_t* button(lv_obj_t* parent, const char* text, lv_color_t bg, std::function<void()> on_click);
 lv_obj_t* qr(lv_obj_t* parent, const std::string& data, int size);

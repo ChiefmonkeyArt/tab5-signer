@@ -26,7 +26,7 @@ Status: works in the laptop simulator. Not yet tested on real Tab5 hardware.
   - Ecash: scan the customer's Cashu token. You approve each new mint once. Tokens are swapped at the mint straight away, so a copied token can't be spent twice. "Move to my wallet" shows a QR to sweep it to your phone.
   - Sales, settings and ecash are stored encrypted with a key from your nsec, so the till only opens when the device is unlocked.
   - Bitcoin price from mempool.space, refreshed every 5 minutes.
-- Private messages (NIP-17), the same kind 0xchat, Amethyst and Coracle use. Messages are sealed and gift-wrapped, so relays see neither who is talking nor what is said. Group chats of up to 13 people work the same way, and open in 0xchat and other NIP-17 apps.
+- Private messages (NIP-17), the same kind 0xchat, Amethyst and Coracle use. Messages are sealed and gift-wrapped, so relays see neither who is talking nor what is said. Group chats of up to 13 people work the same way, and open in 0xchat and other NIP-17 apps. Emoji show as built-in line-art glyphs, with no downloads.
   - Start a chat by scanning someone's npub QR; "Show my code" shows yours.
   - "Publish" posts the device's message relays (kind 10050) so other apps know where to send. It is a public list of relays, nothing more.
   - Logs in to relays that ask (NIP-42), stores chats encrypted with a key from your nsec, and keeps a copy of what you send for your other devices.
@@ -143,12 +143,13 @@ uv venv -p python3.12 /tmp/nutvenv && uv pip install -p /tmp/nutvenv/bin/python 
 7. Talk to your clanker by text and voice (done, untested on hardware)
 8. Day-one kit (browser installer, self-test screen, hardware checklist) and signed updates over Wi-Fi with rollback (done, untested on hardware)
 9. Group chats (NIP-17 groups; done, untested on hardware)
-10. Next ideas: emoji font, FIPS mesh transport, Cordn groups for big rooms
+10. Emoji in messages (done)
+11. Next ideas: FIPS mesh transport, Cordn groups for big rooms
 
 ## Credits
 
 Inspired by the [LNbits nsec remote signer](https://github.com/lnbits/nsec-remote-signer) (MIT). Written fresh; this version encrypts the key, removes the default PIN and verifies relay TLS.
 
-Camera drivers (esp_video, esp_cam_sensor, esp_sccb_intf, esp_ipa) are copied from M5Stack's Tab5 firmware and keep their Espressif licences. QR decoding uses [quirc](https://github.com/dlbeer/quirc) (ISC). Fonts are Montserrat (SIL OFL, `ui/fonts/Montserrat-OFL.txt`), built into the firmware. Bitcoin prices come from [mempool.space](https://mempool.space).
+Camera drivers (esp_video, esp_cam_sensor, esp_sccb_intf, esp_ipa) are copied from M5Stack's Tab5 firmware and keep their Espressif licences. QR decoding uses [quirc](https://github.com/dlbeer/quirc) (ISC). Fonts are Montserrat (SIL OFL, `ui/fonts/Montserrat-OFL.txt`) and [OpenMoji](https://openmoji.org) emoji (CC BY-SA 4.0, `ui/fonts/OpenMoji-LICENSE.txt`, rebuilt with `tools/fonts/build-emoji.sh`), built into the firmware. Bitcoin prices come from [mempool.space](https://mempool.space).
 
 MIT licence.
