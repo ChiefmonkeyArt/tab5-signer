@@ -38,6 +38,7 @@ Tab5 bought from: ______  Date: ______  Firmware version: ______  Screen IC (Set
 - [ ] Signer: log in to a web app with Nostr Connect (scan its QR), approve a signature
 - [ ] Till: Lightning invoice over NWC; Cashu ecash receive
 - [ ] Messages: send and receive a NIP-17 message with a phone app
+- [ ] Groups: make a group with two phone users (e.g. 0xchat), send, rename, and see their replies in the same room
 - [ ] Quest: leaderboard loads
 - [ ] Mesh: joins a Meshtastic radio on Wi-Fi, sends and receives
 - [ ] Clanker: text reply; voice question and spoken reply

@@ -124,12 +124,65 @@ int main(int argc, char** argv) {
     CHECK(alice.dm.send(carol, "ping", err));
     CHECK(wait_for([&] { return has(alice.dm, carol, "pong", false); }));
 
+    // Group: Alice, Bob and Carol (nostr-tools).
+    std::string gid;
+    {
+        std::string bob_npub = npub_encode(bob.signer.user_pubkey());
+        Key32 ck;
+        from_hex32(carol, ck);
+        std::string carol_npub = npub_encode(ck);
+        CHECK(!alice.dm.create_group({bob_npub}, "", gid, err));  // needs two others
+        CHECK(!alice.dm.create_group({bob_npub, "npub1nope"}, "", gid, err));
+        CHECK(alice.dm.create_group({bob_npub, carol_npub, alice.hex}, "Shrine crew", gid, err));
+        CHECK(is_group_id(gid) && alice.dm.members(gid).size() == 2);
+        std::string again;
+        CHECK(alice.dm.create_group({carol, bob_npub}, "", again, err) && again == gid);  // same people, same room
+        CHECK(alice.dm.name_of(gid) == "Shrine crew");
+        err.clear();
+        bool sent = alice.dm.send(gid, "group ping", err);
+        if (!err.empty()) std::printf("     send: %s\n", err.c_str());
+        CHECK(sent && err.empty());
+        // Bob gets it in the same room (same id), named by the subject.
+        CHECK(wait_for([&] { return has(bob.dm, gid, "group ping", false); }));
+        CHECK(bob.dm.members(gid).size() == 2);
+        {
+            auto m = bob.dm.messages(gid);
+            bool from_alice = false;
+            for (auto& x : m)
+                if (x.text == "group ping") from_alice = x.from == alice.hex;
+            CHECK(from_alice);
+            CHECK(bob.dm.name_of(gid) == "Shrine crew");
+            bool found = false;
+            for (auto& t : bob.dm.threads())
+                if (t.peer == gid) found = t.group && t.members.size() == 2;
+            CHECK(found);
+        }
+        // Carol's app answers the whole group.
+        CHECK(wait_for([&] { return has(alice.dm, gid, "group pong", false); }));
+        CHECK(wait_for([&] { return has(bob.dm, gid, "group pong", false); }));
+        {
+            auto m = alice.dm.messages(gid);
+            bool from_carol = false;
+            for (auto& x : m)
+                if (x.text == "group pong") from_carol = x.from == carol;
+            CHECK(from_carol);
+        }
+        // Bob renames it; everyone follows the newest subject.
+        platform_sleep_ms(1100);
+        CHECK(bob.dm.rename_group(gid, "Night market", err));
+        CHECK(wait_for([&] { return alice.dm.name_of(gid) == "Night market"; }));
+        // 1:1 chats are untouched.
+        CHECK(alice.dm.messages(bob.hex).size() == 2);
+    }
+
     // Reopening reads the encrypted store.
     alice.dm.close();
     CHECK(alice.dm.messages(bob.hex).empty());
     CHECK(alice.dm.open(rl, err, rl));
     CHECK(alice.dm.messages(bob.hex).size() == 2);
     CHECK(alice.dm.name_of(carol) == "Carol");
+    CHECK(alice.dm.members(gid).size() == 2 && alice.dm.name_of(gid) == "Night market");
+    CHECK(has(alice.dm, gid, "group pong", false));
 
     // Alice's second device sees her own sent messages (the self copy).
     {
