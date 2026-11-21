@@ -1,0 +1,12 @@
+{
+  "name": "torii-web-installer",
+  "version": "0.1.0",
+  "description": "Flash Torii Companion onto an M5Stack Tab5 from Chrome over USB-C, then read its log.",
+  "private": true,
+  "license": "MIT",
+  "scripts": { "build": "./build.sh" },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "esptool-js": "0.7.1"
+  }
+}

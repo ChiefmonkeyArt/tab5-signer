@@ -71,6 +71,20 @@ ALLOW=npub1yourdevice UPSTREAM=http://127.0.0.1:11434/v1 PUBLIC_URL=https://ai.e
 On the Tab5: Clanker > setup, address `https://ai.example.com/v1`, sign in with "This device's npub". The setup screen shows the npub to put in `ALLOW`.
 Put it behind HTTPS (Caddy, a Tailscale or WireGuard address, or plain http on your own network). Speech needs a server with `/audio/transcriptions` and `/audio/speech`, such as [speaches](https://github.com/speaches-ai/speaches) or LocalAI.
 
+## Install on a Tab5 from Chrome
+
+No toolchain needed on the computer you flash from: build once, then open the installer page.
+
+```bash
+cd tools/web-installer && ./build.sh && python3 -m http.server -d site 8000
+```
+
+Open http://localhost:8000 in Chrome, Edge or Chromium. Put the Tab5 in download mode (plug in USB-C, hold Reset until the green light blinks), then Connect and Install. The page keeps showing the Tab5's log afterwards; "Save log" makes a file for bug reports. Then work through [docs/HARDWARE-TEST.md](docs/HARDWARE-TEST.md).
+
+## Updates over Wi-Fi
+
+Settings > Updates checks Nostr relays for a release signed by the publisher key built into the firmware, downloads it into the spare slot, checks its size and SHA-256, and restarts. If the new version doesn't start, or you don't unlock it with your PIN, the Tab5 goes back to the old one. Builds with no publisher key never update over Wi-Fi. See [docs/UPDATES.md](docs/UPDATES.md).
+
 ## Build and flash the Tab5 firmware
 
 Needs ESP-IDF 5.5 ([install guide](https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/get-started/linux-macos-setup.html)). Plug the Tab5 into USB-C, then:
@@ -79,7 +93,7 @@ Needs ESP-IDF 5.5 ([install guide](https://docs.espressif.com/projects/esp-idf/e
 cd firmware && . ~/esp/esp-idf/export.sh && idf.py set-target esp32p4 build flash monitor
 ```
 
-First boot: create or import a key, choose a PIN, then Settings > Wi-Fi.
+First boot: create or import a key, choose a PIN, then Settings > Wi-Fi. The version shown in Settings comes from the `VERSION` file.
 The display and Wi-Fi drivers come from M5Stack's own Tab5 firmware (MIT), so all three panel types (ILI9881C, ST7123, ST7121) are handled.
 Flash encryption and secure boot are off until stage 6; until then treat the Tab5 as a test device.
 
@@ -97,6 +111,7 @@ tests/gui/dm.sh                                   # messages screens with a nost
 tests/quest/run.sh; tests/gui/quest.sh            # Quest leaderboard from a seeded local relay
 tests/mesh/run.sh; tests/gui/mesh.sh              # mesh chat with a pretend Meshtastic radio
 tests/clanker/run.sh; tests/gui/clanker.sh        # text and voice with the gateway in mock mode (NIP-98 checked)
+tests/update/run.sh; tests/gui/update.sh          # signed releases, bad hash/size/publisher refused, update and self-test screens
 ```
 
 The Cashu tests need a local [Nutshell](https://github.com/cashubtc/nutshell) mint with its fake Lightning backend:
@@ -112,6 +127,8 @@ uv venv -p python3.12 /tmp/nutvenv && uv pip install -p /tmp/nutvenv/bin/python 
 - `sim/` laptop simulator (SDL2) and `t5cli`, a no-screen version
 - `firmware/` ESP-IDF project for the Tab5
 - `tools/clanker-gateway/` NIP-98 gateway in front of your AI server
+- `tools/web-installer/` flash from Chrome over USB-C and save the log
+- `tools/release/` sign and publish a firmware release (NIP-94)
 - `third_party/` libsecp256k1 0.7.1, LVGL 9.2.2, quirc
 
 ## Plan
@@ -123,7 +140,8 @@ uv venv -p python3.12 /tmp/nutvenv && uv pip install -p /tmp/nutvenv/bin/python 
 5. Torii Quest companion (done; logging in needs Quest to offer Nostr Connect)
 6. Mesh messaging over Meshtastic, and opt-in hardening (done, untested on hardware)
 7. Talk to your clanker by text and voice (done, untested on hardware)
-8. Next ideas: over-the-air updates (needed before release-mode flash encryption), FIPS mesh transport, group chats
+8. Day-one kit (browser installer, self-test screen, hardware checklist) and signed updates over Wi-Fi with rollback (done, untested on hardware)
+9. Next ideas: group chats (NIP-17 groups, then Cordn), emoji font, FIPS mesh transport
 
 ## Credits
 

@@ -2,7 +2,10 @@
 //
 //   t5sim [--data DIR] [--relay wss://...]... [--scale 0.625]
 //         [--mic-wav FILE] [--speaker-out FILE]
+//         [--update-publisher NPUB_OR_HEX] [--update-relay URL]...
 //
+// Updates are downloaded and checked as on the Tab5, then saved as
+// <data>/update.bin instead of being flashed.
 // The clanker's mic uses the laptop microphone. --mic-wav sends a WAV file
 // instead (for tests); --speaker-out also saves each reply it plays.
 //
@@ -14,7 +17,9 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstdio>
 #include <fstream>
+#include <sys/utsname.h>
 #include <iterator>
 #include <mutex>
 #include <string>
@@ -22,7 +27,9 @@
 
 #include "file_storage.h"
 #include "lvgl.h"
+#include "t5/bytes.h"
 #include "t5/clanker.h"
+#include "t5/nip19.h"
 #include "t5apps.h"
 #include "t5/platform.h"
 #include "t5ui.h"
@@ -159,6 +166,59 @@ static void sim_play(const std::vector<int16_t>& pcm, int rate) {
     SDL_PauseAudioDevice(spk_dev, 0);
 }
 
+// Saves an update as <data>/update.bin (via a .part file) instead of flashing it.
+class FileUpdateSink : public UpdateSink {
+   public:
+    explicit FileUpdateSink(std::string dir) : dir_(std::move(dir)) {}
+    bool begin(size_t, std::string& err) override {
+        f_ = std::fopen((dir_ + "/update.bin.part").c_str(), "wb");
+        if (!f_) err = "couldn't write " + dir_ + "/update.bin.part";
+        return f_ != nullptr;
+    }
+    bool write(const uint8_t* p, size_t n, std::string& err) override {
+        if (std::fwrite(p, 1, n, f_) == n) return true;
+        err = "disk full";
+        return false;
+    }
+    void abort() override {
+        if (f_) std::fclose(f_);
+        f_ = nullptr;
+        std::remove((dir_ + "/update.bin.part").c_str());
+    }
+    bool finish(std::string& err) override {
+        std::fclose(f_);
+        f_ = nullptr;
+        if (std::rename((dir_ + "/update.bin.part").c_str(), (dir_ + "/update.bin").c_str()) != 0) {
+            err = "couldn't save update.bin";
+            return false;
+        }
+        T5LOG("sim", "update saved to %s/update.bin", dir_.c_str());
+        return true;
+    }
+    ~FileUpdateSink() override { abort(); }
+
+   private:
+    std::string dir_;
+    FILE* f_ = nullptr;
+};
+
+static uint64_t sim_started_ms = 0;
+static std::vector<std::pair<std::string, std::string>> sim_diagnostics() {
+    std::vector<std::pair<std::string, std::string>> d;
+    utsname u{};
+    uname(&u);
+    d.push_back({"Build", __DATE__});
+    d.push_back({"Screen", "SDL window"});
+    d.push_back({"Slot", "laptop"});
+    d.push_back({"Host", std::string(u.sysname) + " " + u.machine});
+    char b[48];
+    uint64_t s = (platform_millis() - sim_started_ms) / 1000;
+    std::snprintf(b, sizeof b, "%uh %02um", unsigned(s / 3600), unsigned(s / 60 % 60));
+    d.push_back({"Up for", b});
+    d.push_back({"Wi-Fi", "laptop network"});
+    return d;
+}
+
 static void sim_play_stop() {
     if (spk_dev) SDL_ClearQueuedAudio(spk_dev);
 }
@@ -169,7 +229,8 @@ int main(int argc, char** argv) {
     std::string data = home + "/.torii-companion-sim";
     if (access(data.c_str(), F_OK) != 0 && access((home + "/.tab5-signer-sim").c_str(), F_OK) == 0)
         data = home + "/.tab5-signer-sim";
-    std::vector<std::string> relays;
+    std::vector<std::string> relays, update_relays;
+    std::string update_pub;
     float scale = 0.625f;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -178,10 +239,12 @@ int main(int argc, char** argv) {
         else if (a == "--scale" && i + 1 < argc) scale = std::strtof(argv[++i], nullptr);
         else if (a == "--mic-wav" && i + 1 < argc) mic_wav = argv[++i];
         else if (a == "--speaker-out" && i + 1 < argc) speaker_out = argv[++i];
+        else if (a == "--update-publisher" && i + 1 < argc) update_pub = argv[++i];
+        else if (a == "--update-relay" && i + 1 < argc) update_relays.push_back(argv[++i]);
         else {
             std::fprintf(stderr,
                          "usage: t5sim [--data DIR] [--relay URL]... [--scale 0.625] [--mic-wav FILE] "
-                         "[--speaker-out FILE]\n");
+                         "[--speaker-out FILE]\n             [--update-publisher NPUB] [--update-relay URL]...\n");
             return 2;
         }
     }
@@ -232,6 +295,13 @@ int main(int argc, char** argv) {
     svc.mic_stop = sim_mic_stop;
     svc.play = sim_play;
     svc.play_stop = sim_play_stop;
+    svc.update_sink = [data] { return std::unique_ptr<UpdateSink>(new FileUpdateSink(data)); };
+    Key32 upk;
+    if (!update_pub.empty() && parse_pubkey(update_pub, upk)) svc.update.publishers = {to_hex(upk)};
+    if (!update_relays.empty()) svc.update.relays = update_relays;
+    svc.restart = [] { T5LOG("sim", "restart requested (the Tab5 would boot the new version now)"); };
+    svc.diagnostics = sim_diagnostics;
+    sim_started_ms = platform_millis();
     ui_start(&svc);
 
     for (;;) {

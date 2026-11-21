@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'">
+<meta name="referrer" content="no-referrer">
+<title>Torii Companion installer</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <svg class="torii" viewBox="0 0 64 48" aria-hidden="true"><path d="M4 8c10 3 46 3 56 0v6c-4 1-8 1.6-12 2v4h8v5h-8v23h-6V25H22v23h-6V25H8v-5h8v-4c-4-.4-8-1-12-2z"/></svg>
+    <div>
+      <h1>Torii Companion installer</h1>
+      <p class="muted">Puts Torii Companion <span id="version">…</span> on an M5Stack Tab5 over USB-C. Nothing leaves this computer.</p>
+    </div>
+  </header>
+
+  <p id="unsupported" class="warn" hidden>This page needs Web Serial: use Chrome, Edge or Chromium on a computer (not a phone), opened from <code>http://localhost</code> or https.</p>
+
+  <section class="card">
+    <h2><span class="n">1</span> Get the Tab5 ready</h2>
+    <ol>
+      <li>Plug the Tab5 into this computer with a USB-C data cable.</li>
+      <li>Hold the Reset button until the green light blinks, then let go. The screen stays dark: that's download mode.</li>
+    </ol>
+  </section>
+
+  <section class="card">
+    <h2><span class="n">2</span> Connect</h2>
+    <button id="connect" class="primary">Connect to the Tab5</button>
+    <p id="chip" class="muted"></p>
+  </section>
+
+  <section class="card">
+    <h2><span class="n">3</span> Install</h2>
+    <label class="check"><input type="checkbox" id="erase"> Erase everything first. <strong>This deletes the key on the Tab5</strong>; only tick it for a fresh start, and make sure you have your nsec backup.</label>
+    <button id="install" class="primary" disabled>Install</button>
+    <div class="bar"><div id="progress"></div></div>
+    <p id="status" class="muted">Connect first.</p>
+  </section>
+
+  <section class="card">
+    <h2><span class="n">4</span> Log</h2>
+    <p class="muted">After installing, the Tab5 restarts and its log appears here. Save it and attach it to a bug report. The firmware never writes keys or PINs to the log.</p>
+    <div class="row">
+      <button id="log">Read log</button>
+      <button id="save" disabled>Save log</button>
+      <button id="clear">Clear</button>
+    </div>
+    <pre id="console" aria-live="polite"></pre>
+  </section>
+
+  <p class="muted small">Hardened Tab5s (Secure Boot on) only take signed firmware: build and flash those from the command line, see docs/HARDENING.md.</p>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

@@ -12,3 +12,6 @@ set_source_files_properties(${SECP}/src/secp256k1.c ${SECP}/src/precomputed_ecmu
     PROPERTIES COMPILE_DEFINITIONS "ENABLE_MODULE_EXTRAKEYS=1;ENABLE_MODULE_SCHNORRSIG=1;ENABLE_MODULE_ECDH=1;ECMULT_WINDOW_SIZE=4;COMB_BLOCKS=11;COMB_TEETH=6"
     COMPILE_OPTIONS "-Wno-unused-function")
 set_source_files_properties(${QUIRC_SRC} PROPERTIES COMPILE_OPTIONS "-Wno-unused-variable;-Wno-sign-compare")
+# Same version as the laptop build (../../../VERSION).
+file(STRINGS ${ROOT}/VERSION T5_VERSION LIMIT_COUNT 1)
+target_compile_definitions(${COMPONENT_LIB} PUBLIC T5_VERSION="${T5_VERSION}")
