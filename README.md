@@ -145,7 +145,7 @@ uv venv -p python3.12 /tmp/nutvenv && uv pip install -p /tmp/nutvenv/bin/python 
 8. Day-one kit (browser installer, self-test screen, hardware checklist) and signed updates over Wi-Fi with rollback (done, untested on hardware)
 9. Group chats (NIP-17 groups; done, untested on hardware)
 10. Emoji in messages (done)
-11. FIPS mesh transport for private messages (simulator; firmware port next, see [docs/FIPS.md](docs/FIPS.md))
+11. FIPS mesh transport for private messages (done, untested on hardware; see [docs/FIPS.md](docs/FIPS.md))
 12. Next ideas: Cordn groups for big rooms
 
 ## Credits

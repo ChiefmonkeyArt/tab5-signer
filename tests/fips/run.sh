@@ -10,8 +10,8 @@ FIPSD=${FIPSD:-$(command -v fips || true)}
 [ -x "$FIPSD" ] || { echo "set FIPSD to the fips daemon binary"; exit 2; }
 PORT=${PORT:-21214}
 cd "$ROOT/fips"
-cargo build -q --example peer
-P="$ROOT/fips/target/debug/examples/peer"
+cargo build -q --release --example peer
+P="$ROOT/fips/target/release/examples/peer"
 D=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 read DS DP < <($P keygen)

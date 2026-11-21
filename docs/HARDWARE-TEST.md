@@ -43,6 +43,9 @@ Tab5 bought from: ______  Date: ______  Firmware version: ______  Screen IC (Set
 - [ ] Quest: leaderboard loads
 - [ ] Mesh: joins a Meshtastic radio on Wi-Fi, sends and receives
 - [ ] Clanker: text reply; voice question and spoken reply
+- [ ] FIPS mesh (a build that printed `FIPS node: on`; see docs/FIPS.md): Settings > FIPS mesh > Set up daemon with a FIPS daemon on the same Wi-Fi; shows "Connected to the mesh"
+- [ ] FIPS mesh: a message to someone on the same daemon shows "via FIPS"; with their FIPS off it still arrives through relays
+- [ ] FIPS mesh: lock and unlock; it reconnects on its own
 
 ## Battery and power
 

@@ -25,7 +25,7 @@ struct CompanionApps::Impl {
     Signer& signer;
     AppsConfig cfg;
     Till till{st, signer};
-    Fips fips;  // before msgs: the messenger points at it until it is destroyed
+    Fips fips{}; // before msgs: the messenger points at it until it is destroyed
     Messenger msgs{st, signer};
     QuestCompanion quest{cfg.quest};
     Mesh mesh{st};

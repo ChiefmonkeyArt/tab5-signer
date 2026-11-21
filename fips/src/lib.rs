@@ -49,6 +49,7 @@ const FRAG_RETRY_MS: u64 = 700;
 const SETUP_RETRY_MS: u64 = 1500;
 /// Idle poll so queued sends start promptly.
 const IDLE_POLL_MS: u64 = 25;
+const STACK_KB: usize = 32;
 /// At most this many outbound sessions are kept.
 const MAX_OUT: usize = 8;
 
@@ -530,6 +531,8 @@ impl Runtime {
         let sh = shared.clone();
         let thread = std::thread::Builder::new()
             .name("t5fips".into())
+            // Noise handshakes (k256) need more than the Tab5's 16 KB pthread default.
+            .stack_size(stack_bytes())
             .spawn(move || run(nsec, daemon_x, Udp { socket, peer }, sh, on_recv))
             .map_err(|e| e.to_string())?;
         Ok(Self { shared, thread: Some(thread), me_x })
@@ -617,6 +620,12 @@ fn run(nsec: [u8; 32], daemon_x: [u8; 32], udp: Udp, shared: Arc<Shared>, on_rec
         }
     });
     shared.state.store(STATE_OFF, Ordering::SeqCst);
+}
+
+/// Node thread stack. T5FIPS_STACK_KB overrides it (for measuring).
+fn stack_bytes() -> usize {
+    let kb = std::env::var("T5FIPS_STACK_KB").ok().and_then(|v| v.parse::<usize>().ok());
+    kb.unwrap_or(STACK_KB) * 1024
 }
 
 /// Runs a future to completion on a fresh embassy std executor, the same

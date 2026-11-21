@@ -3,8 +3,8 @@
 Private messages can travel over [FIPS](https://github.com/jmcorgan/fips), a
 mesh network addressed by Nostr keys, instead of Nostr relays. The Tab5 runs a
 small FIPS leaf node ([microfips](https://github.com/Amperstrand/microfips))
-that links to one FIPS daemon over UDP. Status: working in the laptop
-simulator; the Tab5 firmware build has a stub until the ESP32-P4 port.
+that links to one FIPS daemon over UDP. Status: tested in the laptop
+simulator; the Tab5 firmware builds with the node, not yet tested on hardware.
 
 ## How it works
 
@@ -45,6 +45,22 @@ The simulator builds the node when `cargo` is on PATH (`-DT5_FIPS=OFF` to skip):
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # once
 cmake -S . -B build -G Ninja && ninja -C build
 ```
+
+### Tab5 firmware
+
+The firmware builds the same crate for the ESP32-P4 (`riscv32imafc-esp-espidf`,
+Rust std on ESP-IDF). That target needs a pinned nightly with `rust-src`,
+because std is built from source:
+
+```bash
+rustup toolchain install nightly-2026-09-01 --profile minimal --component rust-src
+cd firmware && . ~/esp/esp-idf/export.sh && idf.py reconfigure && idf.py build
+```
+
+`idf.py reconfigure` prints `FIPS node: on`. Without that toolchain the
+firmware still builds, with a stub, and prints `FIPS node: off`. The node adds
+about 400 KB to the app (3.88 MB of the 6 MB slot) and runs in its own
+thread with a 32 KB stack.
 
 ## Run a daemon
 
@@ -89,4 +105,5 @@ FIPSD=/path/to/fips tests/gui/fips.sh                      # simulator screens
 - Relay fallback waits up to 8 s for the FIPS attempt first.
 - A node restarted with the same key can take over 10 s to relink while the
   daemon drops the old link.
-- Firmware: stub only. The ESP32-P4 Rust build comes next.
+- Firmware: builds and links, but has not run on a Tab5 yet. The daemon must
+  be reachable over Wi-Fi (same network, or a public address).
