@@ -7,7 +7,7 @@ CORDN_REV=c07a83f MLSRS_REV=67fc7e2
 [ -d "$D/mls-rs" ] || git clone -q https://github.com/awslabs/mls-rs "$D/mls-rs"
 git -C "$D/cordn" checkout -q "$CORDN_REV"; git -C "$D/mls-rs" checkout -q "$MLSRS_REV"
 (cd "$D/cordn" && npx -y pnpm@10.17.1 install --frozen-lockfile >/dev/null)
-[ -f "$D/tsx/node_modules/tsx/dist/esm/index.mjs" ] || (mkdir -p "$D/tsx" && cd "$D/tsx" && npm i tsx >/dev/null)
+[ -f "$D/tsx/node_modules/tsx/dist/esm/index.mjs" ] || (mkdir -p "$D/tsx" && echo "{}" > "$D/tsx/package.json" && npm i --prefix "$D/tsx" tsx >/dev/null)
 (cd "$D/host" && cargo build --release -q)
 cp "$D/interop.ts" "$D/cordn/packages/cli/src/zz-interop.ts"
 (cd "$D/cordn" && RS_BIN="$D/host/target/release/cordn-interop" node --import "$D/tsx/node_modules/tsx/dist/esm/index.mjs" packages/cli/src/zz-interop.ts)
