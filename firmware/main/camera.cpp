@@ -6,6 +6,7 @@
 #include <driver/ppa.h>
 #include <esp_heap_caps.h>
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <esp_video_device.h>
 #include <esp_video_init.h>
 #include <fcntl.h>
@@ -25,7 +26,10 @@ namespace t5 {
 
 static const char* TAG = "camera";
 static constexpr int kBufs = 2;
-static constexpr int kPrevW = 640, kPrevH = 360;  // preview and decode size (half of 1280x720)
+static constexpr int kPrevW = 640, kPrevH = 360;  // scaled frame size (half of 1280x720)
+// The sensor is mounted for landscape; the UI is portrait, so the preview is
+// turned a quarter and shown kPrevH wide by kPrevW tall.
+static constexpr ppa_srm_rotation_angle_t kPrevRotation = PPA_SRM_ROTATION_ANGLE_90;
 
 static int fd = -1;
 static uint32_t cam_w = 0, cam_h = 0;
@@ -96,25 +100,36 @@ static void scan_task(void*) {
     pc.max_pending_trans_num = 1;
     ppa_register_client(&pc, &ppa);
     QrReader reader;
-    uint8_t* gray = static_cast<uint8_t*>(heap_caps_malloc(kPrevW * kPrevH, MALLOC_CAP_SPIRAM));
+    // Decode at full resolution: phone-screen QR codes held a little way off are
+    // too small to read at half size.
+    uint8_t* gray = static_cast<uint8_t*>(heap_caps_malloc(size_t(cam_w) * cam_h, MALLOC_CAP_SPIRAM));
     int frame = 0;
+    uint32_t last_log = 0;
+    ESP_LOGI(TAG, "scanning %lux%lu", (unsigned long)cam_w, (unsigned long)cam_h);
     while (running && gray) {
         v4l2_buffer b = {};
         b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         b.memory = V4L2_MEMORY_MMAP;
         if (ioctl(fd, VIDIOC_DQBUF, &b) != 0) break;
         const uint16_t* px = reinterpret_cast<const uint16_t*>(bufs[b.index]);
-        int step = int(cam_w / kPrevW);
-        if (step < 1) step = 1;
-        // Decode every other frame on the unmirrored image.
+        // Decode every other frame on the unmirrored, unrotated image.
         std::string found;
         if ((frame++ & 1) == 0) {
-            rgb565_to_gray(px, int(cam_w), int(cam_h), step, gray);
-            for (auto& s : reader.decode(gray, int(cam_w) / step, int(cam_h) / step))
+            rgb565_to_gray(px, int(cam_w), int(cam_h), 1, gray);
+            int seen = 0;
+            for (auto& s : reader.decode(gray, int(cam_w), int(cam_h), &seen))
                 if (!s.empty()) {
                     found = s;
                     break;
                 }
+            uint32_t now = uint32_t(esp_timer_get_time() / 1000);
+            if (now - last_log > 2000) {
+                last_log = now;
+                uint32_t sum = 0;
+                for (uint32_t i = 0; i < cam_w * cam_h; i += 97) sum += gray[i];
+                ESP_LOGI(TAG, "frame %d: brightness %lu/255, QR shapes seen %d", frame,
+                         (unsigned long)(sum / ((cam_w * cam_h + 96) / 97)), seen);
+            }
         }
         // Mirrored, half-size preview (feels like a mirror for the front camera).
         ppa_srm_oper_config_t srm = {};
@@ -126,10 +141,10 @@ static void scan_task(void*) {
         srm.in.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
         srm.out.buffer = preview;
         srm.out.buffer_size = kPrevW * kPrevH * 2;
-        srm.out.pic_w = kPrevW;
-        srm.out.pic_h = kPrevH;
+        srm.out.pic_w = kPrevH;  // turned a quarter: portrait
+        srm.out.pic_h = kPrevW;
         srm.out.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
-        srm.rotation_angle = PPA_SRM_ROTATION_ANGLE_0;
+        srm.rotation_angle = kPrevRotation;
         srm.scale_x = float(kPrevW) / float(cam_w);
         srm.scale_y = float(kPrevH) / float(cam_h);
         srm.mirror_x = true;
@@ -162,7 +177,7 @@ void camera_scan_start(lv_obj_t* parent, std::function<void(const std::string&)>
         preview = static_cast<uint16_t*>(
             heap_caps_aligned_calloc(64, kPrevW * kPrevH, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA));
     canvas = lv_canvas_create(parent);
-    lv_canvas_set_buffer(canvas, preview, kPrevW, kPrevH, LV_COLOR_FORMAT_RGB565);
+    lv_canvas_set_buffer(canvas, preview, kPrevH, kPrevW, LV_COLOR_FORMAT_RGB565);
     lv_obj_center(canvas);
     lv_obj_t* frame = lv_obj_create(parent);  // target square
     lv_obj_set_size(frame, 340, 340);

@@ -13,7 +13,7 @@ QrReader::~QrReader() {
     if (q_) quirc_destroy(q_);
 }
 
-std::vector<std::string> QrReader::decode(const uint8_t* gray, int w, int h) {
+std::vector<std::string> QrReader::decode(const uint8_t* gray, int w, int h, int* seen) {
     std::vector<std::string> out;
     if (!q_) return out;
     if (w != w_ || h != h_) {
@@ -25,6 +25,7 @@ std::vector<std::string> QrReader::decode(const uint8_t* gray, int w, int h) {
     std::memcpy(buf, gray, size_t(w) * h);
     quirc_end(q_);
     int n = quirc_count(q_);
+    if (seen) *seen = n;
     for (int i = 0; i < n; i++) {
         struct quirc_code code;
         struct quirc_data data;

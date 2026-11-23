@@ -13,7 +13,8 @@ class QrReader {
     QrReader();
     ~QrReader();
     // Finds QR codes in an 8-bit grayscale image. Mirrored codes are tried too.
-    std::vector<std::string> decode(const uint8_t* gray, int w, int h);
+    // `seen` (optional) gets how many QR-like shapes were found, readable or not.
+    std::vector<std::string> decode(const uint8_t* gray, int w, int h, int* seen = nullptr);
 
    private:
     ::quirc* q_ = nullptr;
