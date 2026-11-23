@@ -6,6 +6,8 @@
 #include <esp_netif.h>
 #include <esp_netif_sntp.h>
 #include <esp_wifi.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #include <algorithm>
 #include <atomic>
@@ -20,6 +22,10 @@ static std::mutex mu;
 static std::string ssid_now;
 static std::atomic<bool> connected{false};
 static bool sntp_started = false;
+// Only join when a network has been chosen; joining "nothing" fails at once and
+// keeps the radio busy, so scans come back empty.
+static std::atomic<bool> want{false};
+static std::atomic<bool> scanning{false};
 
 static void fill(uint8_t* dst, size_t cap, const std::string& v) {
     std::memcpy(dst, v.data(), std::min(cap, v.size()));
@@ -27,10 +33,10 @@ static void fill(uint8_t* dst, size_t cap, const std::string& v) {
 
 static void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
-        esp_wifi_connect();
+        if (want) esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         connected = false;
-        esp_wifi_connect();  // keep trying; the driver backs off
+        if (want && !scanning) esp_wifi_connect();  // keep trying; the driver backs off
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         connected = true;
         ESP_LOGI(TAG, "online");
@@ -59,6 +65,7 @@ void wifi_start(Storage& st) {
         fill(wc.sta.ssid, sizeof wc.sta.ssid, ssid);
         fill(wc.sta.password, sizeof wc.sta.password, pass);
         esp_wifi_set_config(WIFI_IF_STA, &wc);
+        want = true;
         std::lock_guard<std::mutex> l(mu);
         ssid_now = ssid;
     }
@@ -68,10 +75,23 @@ void wifi_start(Storage& st) {
 std::vector<WifiNetwork> wifi_scan() {
     std::vector<WifiNetwork> out;
     wifi_scan_config_t sc = {};
-    if (esp_wifi_scan_start(&sc, true) != ESP_OK) return out;
+    // A join in progress blocks scanning; pause it and pick it up again afterwards.
+    scanning = true;
+    if (!connected) esp_wifi_disconnect();
+    esp_err_t e = esp_wifi_scan_start(&sc, true);
+    if (e != ESP_OK) {
+        ESP_LOGW(TAG, "scan failed: %s, retrying", esp_err_to_name(e));
+        vTaskDelay(pdMS_TO_TICKS(500));
+        e = esp_wifi_scan_start(&sc, true);
+    }
     uint16_t n = 20;
     wifi_ap_record_t recs[20];
-    esp_wifi_scan_get_ap_records(&n, recs);
+    if (e == ESP_OK) esp_wifi_scan_get_ap_records(&n, recs);
+    else n = 0;
+    scanning = false;
+    if (want && !connected) esp_wifi_connect();
+    ESP_LOGI(TAG, "scan: %s, %u networks", esp_err_to_name(e), unsigned(n));
+    if (e != ESP_OK) return out;
     for (uint16_t i = 0; i < n; i++) {
         std::string s(reinterpret_cast<char*>(recs[i].ssid));
         if (s.empty()) continue;
@@ -85,6 +105,7 @@ void wifi_connect(const std::string& ssid, const std::string& pass) {
     wifi_config_t wc = {};
     fill(wc.sta.ssid, sizeof wc.sta.ssid, ssid);
     fill(wc.sta.password, sizeof wc.sta.password, pass);
+    want = true;
     esp_wifi_disconnect();
     esp_wifi_set_config(WIFI_IF_STA, &wc);
     esp_wifi_connect();
