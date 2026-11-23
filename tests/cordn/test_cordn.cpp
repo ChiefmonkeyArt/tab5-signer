@@ -1,18 +1,17 @@
-// Stage 14 step 2: the Tab5's Cordn coordinator client (C++, ContextVM over
-// Nostr, gift-wrapped) against a real cordn-rs coordinator and a Node member
-// using Cordn's own client code. MLS on this side is the mls-rs interop driver
-// (tools/cordn-interop/host), standing in for the on-device library.
+// Stage 14: the Tab5's Cordn side (coordinator client: ContextVM over Nostr,
+// gift-wrapped; MLS: t5::mls, the on-device library) against a real cordn-rs
+// coordinator and a Node member using Cordn's own client code (ts-mls).
 // Run through tests/cordn/run.sh.
-#include <sys/wait.h>
-#include <unistd.h>
-
 #include <cstdio>
+#include <ctime>
+#include <memory>
 #include <functional>
 #include <string>
 
 #include "file_storage.h"
 #include "t5/cordn.h"
 #include "t5/keys.h"
+#include "t5/mls.h"
 #include "t5/platform.h"
 #include "t5/signer.h"
 
@@ -29,54 +28,6 @@ static int checks = 0, fails = 0;
         }                                                           \
     } while (0)
 
-// mls-rs driver over stdin/stdout JSON lines.
-struct Mls {
-    FILE *in = nullptr, *out = nullptr;
-    pid_t pid = -1;
-    bool start(const char* bin) {
-        int a[2], b[2];
-        if (pipe(a) || pipe(b)) return false;
-        pid = fork();
-        if (pid == 0) {
-            dup2(a[0], 0);
-            dup2(b[1], 1);
-            close(a[1]);
-            close(b[0]);
-            execl(bin, bin, (char*)nullptr);
-            _exit(127);
-        }
-        close(a[0]);
-        close(b[1]);
-        in = fdopen(a[1], "w");
-        out = fdopen(b[0], "r");
-        return in && out;
-    }
-    Json call(cJSON* req) {
-        std::string s = json_print(req);
-        cJSON_Delete(req);
-        std::fprintf(in, "%s\n", s.c_str());
-        std::fflush(in);
-        std::string line;
-        char buf[65536];
-        while (std::fgets(buf, sizeof buf, out)) {
-            line += buf;
-            if (!line.empty() && line.back() == '\n') break;
-        }
-        return json_parse(line);
-    }
-    ~Mls() {
-        if (in) std::fclose(in);
-        if (out) std::fclose(out);
-        if (pid > 0) waitpid(pid, nullptr, 0);
-    }
-};
-
-static cJSON* cmd(const char* c) {
-    cJSON* o = cJSON_CreateObject();
-    cJSON_AddStringToObject(o, "cmd", c);
-    return o;
-}
-
 static bool poll_until(std::function<bool()> f, int ms = 30000) {
     for (int t = 0; t < ms; t += 250) {
         if (f()) return true;
@@ -87,8 +38,8 @@ static bool poll_until(std::function<bool()> f, int ms = 30000) {
 
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IOLBF, 0);
-    if (argc < 5) {
-        std::printf("usage: test_cordn DIR RELAY SERVER_HEX MLS_DRIVER\n");
+    if (argc < 4) {
+        std::printf("usage: test_cordn DIR RELAY SERVER_HEX\n");
         return 2;
     }
     std::string relay = argv[2], server = argv[3];
@@ -118,13 +69,24 @@ int main(int argc, char** argv) {
         CHECK(!cvm::unwrap(ia, w, back, err));
     }
 
-    Mls mls;
-    CHECK(mls.start(argv[4]));
+    // Cordn envelope: the same id as Cordn's (nostr-tools getEventHash), no sig.
     {
-        cJSON* r = cmd("init");
-        cJSON_AddStringToObject(r, "pubkey", me.c_str());
-        mls.call(r);
+        Event e = mls::make_envelope(std::string(64, 'a'), "hi", 9, {}, 1700000000);
+        CHECK(e.id == "2c9dbe82b6d57f9c1b263d474ade057ef6abfc30ade8a8a059b7e196a163fab0");
+        std::string j = mls::encode_envelope(e);
+        CHECK(j.find("\"sig\"") == std::string::npos);
+        Event back;
+        std::string er;
+        CHECK(mls::open_envelope(Bytes(j.begin(), j.end()), e.pubkey, back, er) && back.id == e.id);
+        CHECK(!mls::open_envelope(Bytes(j.begin(), j.end()), std::string(64, 'b'), back, er));
+        std::string bad = j;
+        bad.replace(bad.find("\"hi\""), 4, "\"ho\"");
+        CHECK(!mls::open_envelope(Bytes(bad.begin(), bad.end()), e.pubkey, back, er) && er == "envelope id mismatch");
     }
+
+    auto mls = std::make_unique<mls::Member>();
+    CHECK(mls::available() && mls->create(me));
+    const int64_t now = std::time(nullptr);
 
     cordn::Coordinator co;
     std::string err;
@@ -136,10 +98,9 @@ int main(int argc, char** argv) {
     CHECK(!co.publish_key_package("x", Bytes{1, 2, 3}, lr, err) && err.find("kp_64") != std::string::npos);
 
     // 1. Publish an mls-rs key package (stable key = credential identity).
-    Json kp = mls.call(cmd("kp"));
     Bytes kpb;
-    std::string kp_ref = json_str(kp.get(), "ref");
-    CHECK(base64_decode(json_str(kp.get(), "kp"), kpb) && kp_ref.size() == 64);
+    std::string kp_ref;
+    CHECK(mls->key_package(now, kpb, kp_ref) && kp_ref.size() == 64);
     err.clear();
     CHECK(co.publish_key_package(kp_ref, kpb, lr, err) && !lr);
     if (!err.empty()) std::printf("  err: %s\n", err.c_str());
@@ -156,14 +117,20 @@ int main(int argc, char** argv) {
     CHECK(!ws.empty() && ws[0].kp_ref == kp_ref && ws[0].after > 0);
     if (ws.empty()) return 1;
     std::string gid;
+    CHECK(mls->join(ws[0].welcome, now, gid) && gid == "torii-cvm-test");
+    mls::RoomInfo ri;
+    CHECK(mls->info(gid, ri) && ri.name == "Torii CVM room" && ri.members.size() == 2 && ri.me == 1);
+    CHECK(ri.admins.size() == 1 && ri.admins[0] == ri.members[0] && ri.members[1] == me);
+    // State survives a save and reload (as across a reboot).
     {
-        cJSON* r = cmd("join");
-        cJSON_AddStringToObject(r, "welcome", base64_encode(ws[0].welcome).c_str());
-        Json j = mls.call(r);
-        gid = json_str(j.get(), "gid");
-        CHECK(json_str(j.get(), "name") == "Torii CVM room");
+        Bytes blob;
+        CHECK(mls->save(blob) && blob.size() > 1000);
+        mls = std::make_unique<mls::Member>();
+        CHECK(mls->load(blob) && mls->pubkey() == me && mls->rooms() == std::vector<std::string>{gid});
+        mls::Member broken;
+        CHECK(!broken.load(Bytes(blob.begin(), blob.begin() + 20)));
     }
-    CHECK(!gid.empty());
+    std::string alice;
     // Acknowledge it: the coordinator drops it.
     std::vector<cordn::Welcome> ws2;
     CHECK(co.take_welcomes({{ws[0].kp_ref, ws[0].at}}, ws2, err) && ws2.empty());
@@ -179,12 +146,15 @@ int main(int argc, char** argv) {
         for (auto& m : ms) {
             after = m.cursor;
             bytes += m.msg.size();
-            cJSON* r = cmd("process");
-            cJSON_AddStringToObject(r, "payload", base64_encode(m.msg).c_str());
-            Json p = mls.call(r);
-            const cJSON* ev = cJSON_GetObjectItemCaseSensitive(p.get(), "event");
-            if (json_str(p.get(), "type") == "app" && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p.get(), "id_ok")))
-                texts.push_back(json_str(ev, "content"));
+            mls::Incoming in;
+            if (!mls->process(gid, m.msg, now, in)) {
+                std::printf("  %s\n", mls->error().c_str());
+                continue;
+            }
+            if (in.type == mls::Incoming::App) {
+                texts.push_back(in.event.content);
+                alice = in.sender;
+            }
         }
         return texts.size() >= 7;
     }));
@@ -194,32 +164,44 @@ int main(int argc, char** argv) {
     CHECK(bytes > 60000);  // more than one Nostr event can carry
     CHECK(co.client().big_replies() >= 1);  // so it came as an oversized transfer
 
-    // 4. Reply.
+    CHECK(alice == ri.members[0]);
+
+    // 4. Reply, then a self-update commit (fresh keys; sealed under the old epoch).
+    std::string reply_id;
     {
-        cJSON* r = cmd("send");
-        cJSON_AddStringToObject(r, "content", "hi from the Tab5");
-        Json s = mls.call(r);
+        Event ev = mls::make_envelope(me, "hi from the Tab5");
+        reply_id = ev.id;
         Bytes pl;
-        CHECK(base64_decode(json_str(s.get(), "payload"), pl));
+        CHECK(mls->send(gid, ev, pl));
         int64_t cur = 0;
         CHECK(co.post_message(gid, pl, cur, err) && cur > after);
         after = cur;  // skip our own message
+        CHECK(mls->update(gid, pl));
+        CHECK(co.post_message(gid, pl, cur, err) && cur > after);
+        after = cur;
+        CHECK(mls->info(gid, ri) && ri.epoch == 2);
     }
 
-    // 5. Alice's goodbye.
+    // 5. Alice applies the commit, reacts to the reply (kind 7) and says bye.
+    bool reacted = false;
     CHECK(poll_until([&] {
         std::vector<cordn::GroupMessage> ms;
         if (!co.fetch_messages({{gid, after}}, ms, err)) return false;
         for (auto& m : ms) {
             after = m.cursor;
-            cJSON* r = cmd("process");
-            cJSON_AddStringToObject(r, "payload", base64_encode(m.msg).c_str());
-            Json p = mls.call(r);
-            const cJSON* ev = cJSON_GetObjectItemCaseSensitive(p.get(), "event");
-            if (json_str(ev, "content") == "bye Tab5") return true;
+            mls::Incoming in;
+            if (!mls->process(gid, m.msg, now, in)) {
+                std::printf("  %s\n", mls->error().c_str());
+                continue;
+            }
+            if (in.type != mls::Incoming::App) continue;
+            if (in.event.kind == 7) reacted |= in.event.content == "+" && in.event.tag_value("e") == reply_id;
+            if (in.event.content == "bye Tab5") return in.epoch == 2;
         }
         return false;
     }));
+
+    CHECK(reacted);
 
     // 6. Plain (unencrypted) transport also works.
     cordn::Coordinator plain;

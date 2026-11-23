@@ -21,8 +21,8 @@ const art = await createMemberArtifacts(me);
 const gid = "torii-cvm-test";
 let alice = await createGroupState({ groupId: gid, keyPackage: art.keyPackage, privateKeyPackage: art.privateKeyPackage, metadata: { name: "Torii CVM room", adminPubkeys: [me] } });
 const sealed = async (state: any, b64: string) => (await encryptGroupPayload({ state, serializedMlsMessage: decodeBase64(b64) })).encryptedBase64;
-async function send(content: string) {
-  const r = await createApplicationMessageBase64({ state: alice, event: createUnsignedCordnMessageEvent({ pubkey: me, content }), authenticatedData: encodeAuthenticatedSender(me) });
+async function send(content: string, kind = 9, tags: string[][] = []) {
+  const r = await createApplicationMessageBase64({ state: alice, event: createUnsignedCordnMessageEvent({ pubkey: me, content, kind, tags }), authenticatedData: encodeAuthenticatedSender(me) });
   alice = r.newState;
   return c.PostGroupMessage({ gid, msg_64: await sealed(alice, r.opaqueMessageBase64) });
 }
@@ -48,9 +48,10 @@ await send("hello Tab5 \u{1F98A}");
 for (let i = 0; i < 6; i++) await send(String.fromCharCode(97 + i).repeat(12000));
 console.log("sent 7 messages");
 
-// 4. Wait for the Tab5's reply, then say bye.
-let after = commit.cursor, got = "";
-for (let i = 0; i < 240 && !got; i++) {
+// 4. Wait for the Tab5's reply and its key-update commit, then react and say bye.
+let after = commit.cursor, got = "", gotId = "", updated = false;
+const epoch0 = alice.groupContext.epoch;
+for (let i = 0; i < 240 && !(got && updated); i++) {
   const { messages } = await c.FetchManyGroupMessages({ groups: [{ gid, after }] });
   for (const m of messages) {
     after = m.cursor;
@@ -58,12 +59,15 @@ for (let i = 0; i < 240 && !got; i++) {
       const { serializedMlsMessage } = await decryptGroupPayload({ state: alice, encryptedBase64: m.msg_64 });
       const res: any = await processMessageBase64({ state: alice, opaqueMessageBase64: encodeBase64(serializedMlsMessage) });
       alice = res.newState;
-      if (res.message) { const ev = decodeCordnMessageEvent(res.message); if (ev.pubkey === tab) got = ev.content; }
+      if (res.message) { const ev = decodeCordnMessageEvent(res.message); if (ev.pubkey === tab) { got = ev.content; gotId = ev.id; } }
+      else if (alice.groupContext.epoch > epoch0) updated = true;
     } catch { /* our own messages */ }
   }
-  if (!got) await sleep(250);
+  if (!(got && updated)) await sleep(250);
 }
 check(got === "hi from the Tab5", "read the Tab5's reply");
+check(updated && listGroupMembers(alice).length === 2, "applied the Tab5's update commit (new epoch)");
+await send("+", 7, [["e", gotId], ["p", tab]]);
 await send("bye Tab5");
 console.log("ALICE PASSED");
 await sleep(1500);

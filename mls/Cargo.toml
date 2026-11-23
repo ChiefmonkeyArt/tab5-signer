@@ -1,0 +1,25 @@
+[package]
+name = "t5mls"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "MLS (RFC 9420) for Torii Companion: a Cordn room member behind a small C API"
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+# mls-rs (awslabs) pinned to the commit tested against Cordn's ts-mls (tools/cordn-interop).
+[dependencies]
+mls-rs = { git = "https://github.com/awslabs/mls-rs", rev = "67fc7e2efbb96188bca9fd67c8a45699c7d71de7", default-features = false, features = ["std", "private_message", "out_of_order", "tree_index", "fast_serialize", "by_ref_proposal", "prior_epoch"] }
+mls-rs-core = { git = "https://github.com/awslabs/mls-rs", rev = "67fc7e2efbb96188bca9fd67c8a45699c7d71de7", default-features = false, features = ["std"] }
+mls-rs-crypto-rustcrypto = { git = "https://github.com/awslabs/mls-rs", rev = "67fc7e2efbb96188bca9fd67c8a45699c7d71de7" }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+getrandom = { version = "0.4", default-features = false, features = ["sys_rng"] }
+zeroize = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

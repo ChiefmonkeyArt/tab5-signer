@@ -44,12 +44,12 @@ find_program(CARGO cargo HINTS $ENV{HOME}/.cargo/bin)
 if(T5_FIPS AND CARGO)
   set(FIPS_TARGET_DIR ${CMAKE_BINARY_DIR}/fips-target)
   set(FIPS_LIB ${FIPS_TARGET_DIR}/release/libt5fips.a)
-  file(GLOB FIPS_RS ${CMAKE_SOURCE_DIR}/fips/src/*.rs)
+  file(GLOB FIPS_RS ${CMAKE_SOURCE_DIR}/fips/src/*.rs ${CMAKE_SOURCE_DIR}/mls/src/*.rs)
   add_custom_command(
     OUTPUT ${FIPS_LIB}
     COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${FIPS_TARGET_DIR}
             ${CARGO} build --release --locked --lib --manifest-path ${CMAKE_SOURCE_DIR}/fips/Cargo.toml
-    DEPENDS ${FIPS_RS} ${CMAKE_SOURCE_DIR}/fips/Cargo.toml ${CMAKE_SOURCE_DIR}/fips/Cargo.lock
+    DEPENDS ${FIPS_RS} ${CMAKE_SOURCE_DIR}/fips/Cargo.toml ${CMAKE_SOURCE_DIR}/fips/Cargo.lock ${CMAKE_SOURCE_DIR}/mls/Cargo.toml
     COMMENT "Building the FIPS node (cargo)"
     VERBATIM)
   add_custom_target(t5fips_build DEPENDS ${FIPS_LIB})

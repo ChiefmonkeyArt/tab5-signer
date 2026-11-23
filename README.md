@@ -117,6 +117,7 @@ tests/update/run.sh; tests/gui/update.sh          # signed releases, bad hash/si
 tests/fips/run.sh; tests/fips/dm.sh; tests/gui/fips.sh   # FIPS mesh: needs a FIPS daemon, see docs/FIPS.md
 tests/gui/vpn.sh                                  # WireGuard screens and sealed settings (the tunnel itself runs on the Tab5)
 tests/gui/call.sh                                 # voice calls with a 0xchat-style peer: out, stranger, video offer, relay-only TURN
+tests/cordn/run.sh                                # Torii Teams rooms: Cordn coordinator and MLS with a Cordn (ts-mls) member
 ```
 
 The Cashu tests need a local [Nutshell](https://github.com/cashubtc/nutshell) mint with its fake Lightning backend:
@@ -131,6 +132,7 @@ uv venv -p python3.12 /tmp/nutvenv && uv pip install -p /tmp/nutvenv/bin/python 
 - `ui/` LVGL 9 touch interface, shared too
 - `sim/` laptop simulator (SDL2) and `t5cli`, a no-screen version
 - `firmware/` ESP-IDF project for the Tab5
+- `fips/` FIPS mesh node and `mls/` MLS room member (Rust, linked as one library)
 - `tools/clanker-gateway/` NIP-98 gateway in front of your AI server
 - `tools/web-installer/` flash from Chrome over USB-C and save the log
 - `tools/release/` sign and publish a firmware release (NIP-94)
@@ -151,7 +153,7 @@ uv venv -p python3.12 /tmp/nutvenv && uv pip install -p /tmp/nutvenv/bin/python 
 11. FIPS mesh transport for private messages (done, untested on hardware; see [docs/FIPS.md](docs/FIPS.md))
 12. WireGuard VPN to your own server (done, untested on hardware; see [docs/WIREGUARD.md](docs/WIREGUARD.md))
 13. Voice calls with 0xchat, with your own TURN server (done, untested on hardware; see [docs/CALLS.md](docs/CALLS.md))
-14. Next ideas: Cordn groups for big rooms
+14. Torii Teams rooms over Cordn and MLS (in progress: coordinator client and on-device MLS done, screens next)
 
 ## Credits
 
