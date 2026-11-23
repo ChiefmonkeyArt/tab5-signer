@@ -1,4 +1,4 @@
-// Tab5 microphone and speaker for the clanker. Untested on hardware.
+// Tab5 microphone and speaker for the clanker and voice calls. Untested on hardware.
 //
 // M5Stack's BSP opens the ES7210 at 48 kHz, 4 channels [MIC-L, AEC, MIC-R,
 // MIC-HP] and the ES8388 at 48 kHz stereo (see M5Tab5-UserDemo hal_audio.cpp).
@@ -15,6 +15,7 @@
 
 #include <atomic>
 #include <mutex>
+#include <string>
 
 namespace t5 {
 
@@ -129,5 +130,90 @@ void audio_play(const std::vector<int16_t>& pcm, int rate) {
 }
 
 void audio_play_stop() { ++play_gen; }
+
+// ------------------------------------------------------------ voice calls
+// 20 ms frames: 960 x 4-channel 48 kHz samples in, 160 x 8 kHz out, and back.
+// Down: average MIC-L and MIC-R, then a 6-tap box filter and keep one in six
+// (its first null is at 8 kHz, enough for G.711 speech). Up: linear steps.
+// The call's audio thread calls read() then write() every frame, so the codec
+// mutex is never held by two of them at once.
+class TabCallAudio : public CallAudio {
+   public:
+    bool open(std::string& err) override {
+        init();
+        if (!codec || !codec->i2s_read || !codec->i2s_write) {
+            err = "No microphone or speaker";
+            return false;
+        }
+        if (recording) {
+            err = "The microphone is busy";
+            return false;
+        }
+        audio_play_stop();  // the ringtone
+        vTaskDelay(pdMS_TO_TICKS(30));
+        std::lock_guard<std::mutex> l(io_mu);
+        if (codec->set_in_gain) codec->set_in_gain(30.0f);
+        if (codec->set_volume) codec->set_volume(loud_ ? 70 : 45);
+        closed_ = false;
+        last_ = 0;
+        return true;
+    }
+    bool read(int16_t* frame) override {
+        if (closed_) return false;
+        size_t got = 0;
+        {
+            std::lock_guard<std::mutex> l(io_mu);
+            codec->i2s_read(in_, sizeof(in_), &got, 100);
+        }
+        if (closed_) return false;
+        size_t frames = got / 8;
+        for (int i = 0; i < kCallFrame; i++) {
+            int s = 0;
+            for (int k = 0; k < 6; k++) {
+                size_t f = size_t(i) * 6 + k;
+                if (f < frames) s += (in_[f * 4 + 0] + in_[f * 4 + 2]) / 2;
+            }
+            frame[i] = int16_t(s / 6);
+        }
+        return true;
+    }
+    void write(const int16_t* frame) override {
+        if (closed_) return;
+        int prev = last_;
+        for (int i = 0; i < kCallFrame; i++) {
+            int cur = frame[i];
+            for (int k = 0; k < 6; k++) {
+                int16_t v = int16_t(prev + (cur - prev) * (k + 1) / 6);
+                out_[(i * 6 + k) * 2] = out_[(i * 6 + k) * 2 + 1] = v;
+            }
+            prev = cur;
+        }
+        last_ = prev;
+        size_t wrote = 0;
+        std::lock_guard<std::mutex> l(io_mu);
+        codec->i2s_write(out_, sizeof(out_), &wrote, 50);
+    }
+    void close() override {
+        closed_ = true;
+        std::lock_guard<std::mutex> l(io_mu);
+        if (codec && codec->set_volume) codec->set_volume(70);
+    }
+    void set_speaker(bool loud) override {
+        loud_ = loud;
+        if (closed_) return;
+        std::lock_guard<std::mutex> l(io_mu);
+        if (codec && codec->set_volume) codec->set_volume(loud ? 70 : 45);
+    }
+
+   private:
+    static constexpr int kIn = kCallFrame * 6;  // 48 kHz frames per 20 ms
+    int16_t in_[kIn * 4];
+    int16_t out_[kIn * 2];
+    int last_ = 0;
+    std::atomic<bool> closed_{true};
+    std::atomic<bool> loud_{true};
+};
+
+std::shared_ptr<CallAudio> audio_call_open() { return std::make_shared<TabCallAudio>(); }
 
 }  // namespace t5

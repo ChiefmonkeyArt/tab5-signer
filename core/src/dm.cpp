@@ -53,7 +53,8 @@ static int64_t fuzzed_now() {
     return platform_unix_time() - int64_t(r % (2 * 24 * 3600));
 }
 
-bool wrap(const Identity& me, const Event& rumor, const Key32& to, Event& out, std::string& err) {
+bool wrap(const Identity& me, const Event& rumor, const Key32& to, Event& out, std::string& err,
+          const std::vector<Tag>& extra) {
     Event seal;
     seal.kind = 13;
     seal.created_at = fuzzed_now();
@@ -70,6 +71,7 @@ bool wrap(const Identity& me, const Event& rumor, const Key32& to, Event& out, s
     gift.kind = 1059;
     gift.created_at = fuzzed_now();
     gift.tags = {{"p", to_hex(to.data(), 32)}};
+    for (auto& t : extra) gift.tags.push_back(t);
     bool ok = nip44::conversation_key(eph.k, to, ck) && nip44::encrypt(ck, seal.to_json(), gift.content) &&
               gift.sign(eph.k);
     secure_zero(ck.data(), 32);
@@ -138,6 +140,7 @@ struct Messenger::Impl {
     std::map<std::string, int64_t> names_at;
     std::map<std::string, Thread> threads;
     std::set<std::string> seen;
+    std::set<std::string> signal_seen;  // call signals, in memory only
     std::vector<std::string> relays;
     bool published = false;
     int64_t since = 0;
@@ -164,6 +167,7 @@ struct Messenger::Impl {
     std::condition_variable_any wcv;
 
     std::function<void()>* on_change = nullptr;
+    std::function<void(const Event&)>* on_signal = nullptr;
 
     Impl(Storage& s, Signer& g) : st(s), signer(g) {}
 
@@ -416,6 +420,19 @@ struct Messenger::Impl {
             T5LOG("dm", "skipped a gift wrap: %s", err.c_str());
             return;
         }
+        if (r.kind == 25050) {
+            // A call signal. The same wrap can come over FIPS and relays.
+            std::function<void(const Event&)> cb;
+            {
+                std::lock_guard<std::recursive_mutex> l(mu);
+                if (!open || r.pubkey == me_hex || signal_seen.count(r.id)) return;
+                if (signal_seen.size() > 500) signal_seen.clear();
+                signal_seen.insert(r.id);
+                if (on_signal) cb = *on_signal;
+            }
+            if (cb) cb(r);
+            return;
+        }
         if (r.kind != 14 && r.kind != 15) return;
         std::vector<std::string> others;
         for (auto& t : r.tags)
@@ -538,7 +555,10 @@ struct Messenger::Impl {
     }
 };
 
-Messenger::Messenger(Storage& st, Signer& signer) : d_(new Impl(st, signer)) { d_->on_change = &on_change; }
+Messenger::Messenger(Storage& st, Signer& signer) : d_(new Impl(st, signer)) {
+    d_->on_change = &on_change;
+    d_->on_signal = &on_signal;
+}
 Messenger::~Messenger() {
     set_fips(nullptr);
     close();
@@ -758,6 +778,33 @@ int Messenger::Impl::deliver(const std::string& to, const Event& gift) {
     bool ok = publish_wait(out, gift, 10000);
     out.stop();
     return ok ? 1 : 0;
+}
+
+bool Messenger::send_signal(const std::string& to, const Event& rumor, int wrap_kind, std::string& err) {
+    Key32 k;
+    if (!from_hex32(to, k) || to == d_->me_hex) {
+        err = "bad recipient";
+        return false;
+    }
+    Event gift;
+    std::vector<Tag> extra = {{"k", std::to_string(wrap_kind)},
+                              {"expiration", std::to_string(platform_unix_time() + 60)}};
+    if (!nip59::wrap(d_->me, rumor, k, gift, err, extra)) return false;
+    if (d_->deliver(to, gift) == 0) {
+        err = "couldn't reach their relays";
+        return false;
+    }
+    return true;
+}
+
+bool Messenger::is_contact(const std::string& peer) const {
+    std::lock_guard<std::recursive_mutex> l(d_->mu);
+    // Someone you've written to, not just anyone who wrote to you.
+    auto it = d_->threads.find(peer);
+    if (it == d_->threads.end() || is_group_id(peer)) return false;
+    for (auto& m : it->second.msgs)
+        if (m.mine) return true;
+    return false;
 }
 
 void Messenger::set_fips(Fips* f) {

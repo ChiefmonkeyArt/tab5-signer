@@ -84,5 +84,8 @@ CONFIG_ESP_IPA_GAMMA_ALGORITHM=y
 CONFIG_ESP_IPA_SHARPEN_ALGORITHM=y
 CONFIG_ESP_IPA_DENOISING_ALGORITHM=y
 CONFIG_ESP_IPA_CC_ALGORITHM=y
-# Signer, messages (inbox + lookup), NWC, price checks and sends each hold sockets.
-CONFIG_LWIP_MAX_SOCKETS=20
+# Signer, messages (inbox + lookup), NWC, price checks, sends and calls each hold sockets.
+CONFIG_LWIP_MAX_SOCKETS=24
+# Calls (stage 13): DTLS-SRTP for WebRTC (libpeer)
+CONFIG_MBEDTLS_SSL_PROTO_DTLS=y
+CONFIG_MBEDTLS_SSL_DTLS_SRTP=y

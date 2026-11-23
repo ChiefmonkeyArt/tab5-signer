@@ -22,6 +22,7 @@ static uint32_t gen = 0;
 static std::string open_peer;  // chat on screen, or ""
 static bool on_list = false;
 static int last_unread = 0;
+static std::function<void(const std::string&)> caller;
 
 static const lv_color_t MINE = lv_color_hex(0x0A84FF);
 
@@ -585,7 +586,7 @@ static void show_chat(const std::string peer_in) {
     lv_obj_t* s = screen();
     lv_obj_t* h = header(s, "", [] { show_list(); });
     const bool group = is_group_id(peer);
-    lv_obj_t* title = label(h, one_line(M->name_of(peer), group ? 20 : 24), &t5_font_32, TEXT);
+    lv_obj_t* title = label(h, one_line(M->name_of(peer), group ? 20 : (caller ? 16 : 24)), &t5_font_32, TEXT);
     lv_obj_center(title);
     if (group) {
         lv_obj_set_y(title, -14);
@@ -598,6 +599,15 @@ static void show_chat(const std::string peer_in) {
     lv_obj_set_style_bg_opa(del, LV_OPA_TRANSP, 0);
     lv_obj_set_style_shadow_width(del, 0, 0);
     lv_obj_center(label(del, group ? LV_SYMBOL_SETTINGS : LV_SYMBOL_TRASH, &lv_font_montserrat_28, MUTED));
+    if (!group && caller) {
+        lv_obj_t* ph = lv_button_create(h);
+        lv_obj_set_size(ph, 96, 72);
+        lv_obj_align(ph, LV_ALIGN_RIGHT_MID, -100, 0);
+        lv_obj_set_style_bg_opa(ph, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_shadow_width(ph, 0, 0);
+        lv_obj_center(label(ph, LV_SYMBOL_CALL, &lv_font_montserrat_28, GOOD));
+        on_click(ph, [peer] { caller(peer); });
+    }
     on_click(del, [peer, group] {
         if (group) {
             show_group_info(peer);
@@ -739,6 +749,13 @@ static void show_chat(const std::string peer_in) {
 void dm_attach(Messenger& m) {
     M = &m;
     m.on_change = [] { changed(); };
+}
+
+void dm_set_caller(std::function<void(const std::string&)> call) { caller = std::move(call); }
+
+void dm_open_chat(const std::string& peer) {
+    if (M && M->is_open()) show_chat(peer);
+    else go_home();
 }
 
 void dm_show(Messenger& m) {

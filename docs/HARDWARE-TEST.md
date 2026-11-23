@@ -51,6 +51,10 @@ Tab5 bought from: ______  Date: ______  Firmware version: ______  Screen IC (Set
 - [ ] WireGuard: a full tunnel (`AllowedIPs = 0.0.0.0/0` with `DNS`) connects; the server sees the relay traffic (`sudo wg show` transfer counts go up)
 - [ ] WireGuard: with Block traffic if the tunnel drops, stop the server's WireGuard; relays go offline and nothing reaches them over plain Wi-Fi; start it again and they come back
 - [ ] WireGuard: restart the Tab5 and unlock; the tunnel comes back on its own. Turn off and Forget work
+- [ ] Calls (docs/CALLS.md): from a chat with a 0xchat user on the same Wi-Fi, tap the phone button; their phone rings, both hear each other clearly, no echo on the phone side
+- [ ] Calls: the 0xchat user calls the Tab5; it rings (double ring), Answer works, Mute and Speaker work, Hang up ends it on both
+- [ ] Calls: a 0xchat video call is answered with voice; a call from someone you've never written to doesn't ring
+- [ ] Calls: with your TURN server and Hide my IP on, a call to a phone on mobile data connects; coturn's log shows the allocation
 
 ## Battery and power
 
