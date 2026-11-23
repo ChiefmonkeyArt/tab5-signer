@@ -6,6 +6,7 @@
 #   2. a stranger calls: nothing rings and nothing is sent back
 #   3. the peer calls with video offered: the Tab5 rings, answers voice only, hangs up
 #   4. Settings > Calls: your TURN server + "Hide my IP"; the peer calls again
+#      (local coturn, or a real one via EXT_TURN / EXT_TURN_USER / EXT_TURN_PASS_FILE)
 #      and only relay candidates are offered (needs coturn's turnserver)
 #   XNUM=83 OUT=/tmp/call tests/gui/call.sh
 set -euo pipefail
@@ -37,7 +38,13 @@ cd "$ROOT/tests/e2e"
 node relay.mjs $PORT >"$WORK/relay.log" 2>&1 &
 TURN_IP=$(ip -4 -o addr show scope global | awk '{print $4}' | cut -d/ -f1 | head -1)
 HAVE_TURN=0
-if command -v turnserver >/dev/null && [ -n "$TURN_IP" ]; then
+TURN_URL="turn:$TURN_IP:3479" TURN_U=t5 TURN_P=secretpass
+if [ -n "${EXT_TURN:-}" ]; then
+  # A real TURN server, e.g. EXT_TURN=turn:example.org:3478 EXT_TURN_USER=torii-test
+  # EXT_TURN_PASS_FILE=/path (the password is read from a file, never the command line).
+  TURN_URL="$EXT_TURN" TURN_U="$EXT_TURN_USER" TURN_P="$(cat "$EXT_TURN_PASS_FILE")"
+  HAVE_TURN=1
+elif command -v turnserver >/dev/null && [ -n "$TURN_IP" ]; then
   turnserver -n --lt-cred-mech --user=t5:secretpass --realm=t5.test -L "$TURN_IP" -p 3479 \
     --min-port=49200 --max-port=49300 --no-tls --no-dtls --no-cli --log-file=stdout >"$WORK/turn.log" 2>&1 &
   HAVE_TURN=1
@@ -134,14 +141,14 @@ if [ $HAVE_TURN = 1 ]; then
   tap 360 666 1.5                # Calls
   tap 610 608 0.8                # Hide my IP
   tap 360 1066 1                 # Server
-  xdotool type --delay 30 "turn:$TURN_IP:3479"; xdotool key Return; sleep 0.4
-  xdotool type --delay 30 "t5"; xdotool key Return; sleep 0.4
-  xdotool type --delay 30 "secretpass"; xdotool key Return; sleep 0.4
+  xdotool type --delay 30 "$TURN_URL"; xdotool key Return; sleep 0.4
+  xdotool type --delay 30 "$TURN_U"; xdotool key Return; sleep 0.4
+  xdotool type --delay 30 "$TURN_P"; xdotool key Return; sleep 0.4
   tap 661 1221 1                 # close the keyboard
   shot call_settings
   tap 360 1182 1.5               # Save
-  grep -rqa secretpass "$WORK/data" && fail "TURN password stored in plain text"
-  SK=$PEER_SK RELAY_ONLY=1 TURN=turn:$TURN_IP:3479 TURN_USER=t5 TURN_PASS=secretpass SECS=4 \
+  grep -rqaF -- "$TURN_P" "$WORK/data" && fail "TURN password stored in plain text"
+  SK=$PEER_SK RELAY_ONLY=1 TURN="$TURN_URL" TURN_USER="$TURN_U" TURN_PASS="$TURN_P" SECS=4 \
     node call_peer.mjs ws://127.0.0.1:$PORT call "$ME" >"$WORK/peer4.log" 2>&1 &
   waitlog "$OUT/sim.log" 'ringing (voice)' 20 || fail "no ring with TURN"
   sleep 1                        # let the ringing screen draw
