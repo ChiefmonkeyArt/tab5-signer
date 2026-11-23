@@ -1,6 +1,7 @@
 // Companion apps. Each app lives in its own file; this wires them to the home screen.
 #include "t5apps.h"
 
+#include "call_ui.h"
 #include "clanker_ui.h"
 #include "dm_ui.h"
 #include "fips_ui.h"
@@ -31,6 +32,68 @@ struct CompanionApps::Impl {
     QuestCompanion quest{cfg.quest};
     Mesh mesh{st};
     Clanker clanker{st, signer};
+    std::unique_ptr<Calls> calls{};  // while unlocked
+
+    bool calls_possible() const { return cfg.call_audio && call_media_available(); }
+    // Call settings, sealed with a key derived from the nsec ("call.cfg").
+    CallSettings call_load() {
+        CallSettings c;
+        std::string blob;
+        Key32 k;
+        if (st.get_str("call.cfg", blob) && signer.local_key("t5-call-v1", k)) {
+            if (!call_settings_open(k, blob, c)) c = CallSettings();
+            secure_zero(k.data(), k.size());
+        }
+        return c;
+    }
+    bool call_save(const CallSettings& c, std::string& err) {
+        Key32 k;
+        if (!signer.local_key("t5-call-v1", k)) {
+            err = "Unlock first";
+            return false;
+        }
+        std::string blob;
+        bool ok = call_settings_seal(k, c, blob);
+        secure_zero(k.data(), k.size());
+        if (!ok || !st.put_str("call.cfg", blob)) {
+            err = "Could not save";
+            return false;
+        }
+        if (calls) calls->set_settings(c);
+        return true;
+    }
+    void calls_start() {
+        calls.reset(new Calls(
+            signer.user_pubkey(),
+            [this](const std::string& to, const Event& r, int wk, std::string& err) {
+                return msgs.send_signal(to, r, wk, err);
+            },
+            [this]() -> std::unique_ptr<CallMedia> {
+                std::shared_ptr<CallAudio> a = cfg.call_audio ? cfg.call_audio() : nullptr;
+                if (!a) return nullptr;
+                return make_call_media(a);
+            },
+            [this](const std::string& p) { return msgs.is_contact(p); }));
+        CallSettings c = call_load();
+        if (!calls_possible()) c.enabled = false;  // stay silent: we couldn't answer
+        calls->set_settings(c);
+        Calls* raw = calls.get();
+        msgs.on_signal = [raw](const Event& r) { raw->on_rumor(r); };
+        call_hooks(raw);
+    }
+    void call_hooks(Calls* c) {
+        CallHooks h;
+        h.calls = c;
+        h.available = calls_possible();
+        h.name_of = [this](const std::string& p) { return msgs.name_of(p); };
+        h.unlocked = [this] { return signer.unlocked(); };
+        h.save = [this](const CallSettings& s, std::string& err) {
+            CallSettings n = s;
+            if (!calls_possible()) n.enabled = false;
+            return call_save(n, err);
+        };
+        call_attach(h);
+    }
 
     // FIPS daemon settings: the user's choice in storage, else the build's.
     FipsConfig fips_config() {
@@ -115,6 +178,7 @@ void CompanionApps::on_unlock() {
     std::string err;
     if (!d_->wg_apply(err)) T5LOG("wg", "not started: %s", err.c_str());  // first: relays may need it
     d_->till.open(err);
+    d_->calls_start();  // before the messenger opens: it hands call signals over
     d_->msgs.open(d_->cfg.dm_relays, err, d_->cfg.lookup_relays);
     d_->msgs.set_fips(&d_->fips);
     if (!d_->fips_start(err)) T5LOG("fips", "not started: %s", err.c_str());
@@ -125,7 +189,10 @@ void CompanionApps::on_lock() {
     d_->clanker.close();
     d_->mesh.stop();
     d_->fips.stop();
-    d_->msgs.close();
+    d_->call_hooks(nullptr);
+    d_->msgs.close();  // no more signals after this
+    d_->msgs.on_signal = nullptr;
+    d_->calls.reset();  // hangs up and stops the audio
     d_->till.close();
 }
 
@@ -145,7 +212,8 @@ std::vector<std::pair<std::string, std::function<void()>>> CompanionApps::settin
                  h.save = [this](const WgConfig& c, std::string& err) { return d_->wg_save(c, err); };
                  h.forget = [this] { d_->wg_forget(); };
                  vpn_show(h);
-             }}};
+             }},
+            {"Calls", [] { call_settings_show(); }}};
 }
 
 std::vector<HomeApp> CompanionApps::home_apps() {

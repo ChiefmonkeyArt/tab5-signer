@@ -11,6 +11,7 @@
   "description": "",
   "dependencies": {
     "nostr-tools": "^2.26.1",
+    "werift": "^0.22.9",
     "ws": "^8.23.0"
   }
 }

@@ -77,6 +77,7 @@ extern "C" void app_main(void) {
     static Signer signer(st, pool, sc);
     AppsConfig ac;
     ac.tunnel = vpn_tunnel();
+    ac.call_audio = audio_call_open;
     static CompanionApps apps(st, pool, signer, ac);
 
     static UiServices svc;

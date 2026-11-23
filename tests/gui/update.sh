@@ -38,7 +38,7 @@ pin 480715; tap 580 1134 1; pin 480715; tap 580 1134 2
 shot home
 tap ${SET_X:-360} ${SET_Y:-731} 1.5   # Settings
 shot settings
-tap ${UPD_X:-360} ${UPD_Y:-810} 1.5    # Updates
+tap ${UPD_X:-360} ${UPD_Y:-790} 1.5    # Updates
 shot updates
 tap ${CHK_X:-360} ${CHK_Y:-407} 4      # Check for updates
 shot updates_found
@@ -46,7 +46,7 @@ tap ${INS_X:-360} ${INS_Y:-707} 4     # Download and install
 shot updates_installed
 cmp "$WORK/data/update.bin" "$WORK/expected.bin" && echo "UPDATE FILE MATCHES"
 tap 50 55 1.5                          # back to Settings
-tap ${ABT_X:-360} ${ABT_Y:-933} 2      # About & self-test
+tap ${ABT_X:-360} ${ABT_Y:-914} 2      # About & self-test
 shot selftest
 scroll 2
 shot selftest_mid

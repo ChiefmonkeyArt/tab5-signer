@@ -35,7 +35,9 @@ Identity from_signer(Signer& s);
 // Unsigned event with its id set; pubkey = me.
 Event rumor(const Key32& me, int kind, const std::vector<Tag>& tags, const std::string& content);
 // rumor -> seal (13, signed by me) -> gift wrap (1059, one-time key) for `to`.
-bool wrap(const Identity& me, const Event& rumor, const Key32& to, Event& out, std::string& err);
+// `extra` adds outer tags to the gift wrap (calls use "k" and "expiration").
+bool wrap(const Identity& me, const Event& rumor, const Key32& to, Event& out, std::string& err,
+          const std::vector<Tag>& extra = {});
 // Reverses wrap(); checks the seal's signature and that it matches the rumor.
 bool unwrap(const Identity& me, const Event& gift, Event& rumor, std::string& err);
 
@@ -117,6 +119,15 @@ class Messenger {
 
     // Called from network threads whenever something changes.
     std::function<void()> on_change;
+
+    // Calls (stage 13): NIP-100 kind 25050 rumors arrive here instead of the
+    // chat (any thread; set it before open()). send_signal wraps one for
+    // `to` only, with a "k" tag and a 60 s expiration, and delivers it like
+    // a message (FIPS first, then their message relays). Blocking.
+    std::function<void(const Event& rumor)> on_signal;
+    bool send_signal(const std::string& to, const Event& rumor, int wrap_kind, std::string& err);
+    // Someone you have written to (strangers who write first are not contacts).
+    bool is_contact(const std::string& peer) const;
 
    private:
     struct Impl;

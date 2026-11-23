@@ -30,7 +30,6 @@ Status: works in the laptop simulator. Not yet tested on real Tab5 hardware.
   - Start a chat by scanning someone's npub QR; "Show my code" shows yours.
   - "Publish" posts the device's message relays (kind 10050) so other apps know where to send. It is a public list of relays, nothing more.
   - Logs in to relays that ask (NIP-42), stores chats encrypted with a key from your nsec, and keeps a copy of what you send for your other devices.
-  - One-to-one chats only for now; emoji show as boxes (the bundled font has Latin letters, £ and €, but no emoji).
 - Torii Quest companion, beside the game on another screen:
   - "Scan Quest's code" logs Quest in with this device (Nostr Connect), so the game asks here before it signs anything.
   - Your score and rank, and the top 10, from the gamestr.io leaderboard (kind 30762, game torii-quest). People you follow get a tick.
@@ -45,6 +44,7 @@ Status: works in the laptop simulator. Not yet tested on real Tab5 hardware.
   - Signs in with this device's npub (NIP-98), so no password is stored. A Bearer API key, or nothing on your home network, also work.
   - `tools/clanker-gateway` is a small Node server for your own box: it lets only your npub in and passes requests to your AI server, so its API key never leaves home.
   - Settings are stored encrypted with a key from your nsec. The conversation stays in memory only and is gone when the device locks.
+- Voice calls with 0xchat and other Tab5s, from any one-to-one chat. Only people you've written to can ring it (or anyone, if you choose); a call with video is answered with voice. End to end encrypted (DTLS-SRTP), signalled by NIP-17 gift wraps, with echo cancelling. Add your own TURN server for calls across strict routers, and "Hide my IP" to send all audio through it. See [docs/CALLS.md](docs/CALLS.md).
 - WireGuard VPN to your own server (Settings > WireGuard VPN): make the key on the Tab5 or scan a config QR; split or full tunnel, with an option to block traffic if the tunnel drops. Settings are sealed with a key from your nsec. See [docs/WIREGUARD.md](docs/WIREGUARD.md).
 - Optional hardening: flash encryption, Secure Boot v2, NVS encryption and an eFuse HMAC key. Off by default because it burns eFuses for good; see [docs/HARDENING.md](docs/HARDENING.md).
 
@@ -116,6 +116,7 @@ tests/clanker/run.sh; tests/gui/clanker.sh        # text and voice with the gate
 tests/update/run.sh; tests/gui/update.sh          # signed releases, bad hash/size/publisher refused, update and self-test screens
 tests/fips/run.sh; tests/fips/dm.sh; tests/gui/fips.sh   # FIPS mesh: needs a FIPS daemon, see docs/FIPS.md
 tests/gui/vpn.sh                                  # WireGuard screens and sealed settings (the tunnel itself runs on the Tab5)
+tests/gui/call.sh                                 # voice calls with a 0xchat-style peer: out, stranger, video offer, relay-only TURN
 ```
 
 The Cashu tests need a local [Nutshell](https://github.com/cashubtc/nutshell) mint with its fake Lightning backend:
@@ -133,7 +134,7 @@ uv venv -p python3.12 /tmp/nutvenv && uv pip install -p /tmp/nutvenv/bin/python 
 - `tools/clanker-gateway/` NIP-98 gateway in front of your AI server
 - `tools/web-installer/` flash from Chrome over USB-C and save the log
 - `tools/release/` sign and publish a firmware release (NIP-94)
-- `third_party/` libsecp256k1 0.7.1, LVGL 9.2.2, quirc
+- `third_party/` libsecp256k1 0.7.1, LVGL 9.2.2, quirc, libpeer, libsrtp 2.6.0, speexdsp
 
 ## Plan
 
@@ -149,12 +150,13 @@ uv venv -p python3.12 /tmp/nutvenv && uv pip install -p /tmp/nutvenv/bin/python 
 10. Emoji in messages (done)
 11. FIPS mesh transport for private messages (done, untested on hardware; see [docs/FIPS.md](docs/FIPS.md))
 12. WireGuard VPN to your own server (done, untested on hardware; see [docs/WIREGUARD.md](docs/WIREGUARD.md))
-13. Next ideas: Cordn groups for big rooms
+13. Voice calls with 0xchat, with your own TURN server (done, untested on hardware; see [docs/CALLS.md](docs/CALLS.md))
+14. Next ideas: Cordn groups for big rooms
 
 ## Credits
 
 Inspired by the [LNbits nsec remote signer](https://github.com/lnbits/nsec-remote-signer) (MIT). Written fresh; this version encrypts the key, removes the default PIN and verifies relay TLS.
 
-Camera drivers (esp_video, esp_cam_sensor, esp_sccb_intf, esp_ipa) are copied from M5Stack's Tab5 firmware and keep their Espressif licences. QR decoding uses [quirc](https://github.com/dlbeer/quirc) (ISC). Fonts are Montserrat (SIL OFL, `ui/fonts/Montserrat-OFL.txt`) and [OpenMoji](https://openmoji.org) emoji (CC BY-SA 4.0, `ui/fonts/OpenMoji-LICENSE.txt`, rebuilt with `tools/fonts/build-emoji.sh`), built into the firmware. Bitcoin prices come from [mempool.space](https://mempool.space).
+Camera drivers (esp_video, esp_cam_sensor, esp_sccb_intf, esp_ipa) are copied from M5Stack's Tab5 firmware and keep their Espressif licences. QR decoding uses [quirc](https://github.com/dlbeer/quirc) (ISC). Calls use [libpeer](https://github.com/sepfy/libpeer) (MIT, with security and TURN fixes listed in `third_party/libpeer/VENDORED.md`), [libsrtp](https://github.com/cisco/libsrtp) (BSD-3-Clause) and [speexdsp](https://gitlab.xiph.org/xiph/speexdsp) (BSD-3-Clause). Fonts are Montserrat (SIL OFL, `ui/fonts/Montserrat-OFL.txt`) and [OpenMoji](https://openmoji.org) emoji (CC BY-SA 4.0, `ui/fonts/OpenMoji-LICENSE.txt`, rebuilt with `tools/fonts/build-emoji.sh`), built into the firmware. Bitcoin prices come from [mempool.space](https://mempool.space).
 
 MIT licence.

@@ -2,6 +2,7 @@
 #pragma once
 #include <memory>
 
+#include "t5/call.h"
 #include "t5/fips.h"
 #include "t5/quest.h"
 #include "t5/wireguard.h"
@@ -20,6 +21,8 @@ struct AppsConfig {
     FipsConfig fips;
     // The firmware's WireGuard tunnel (members null in the simulator).
     WgTunnel tunnel;
+    // Microphone and speaker for voice calls (null = no calls).
+    std::function<std::shared_ptr<CallAudio>()> call_audio;
 };
 
 class CompanionApps : public AppHost {

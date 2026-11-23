@@ -2,12 +2,22 @@
 // the PIN vault, URI parsing and the signer's permission rules.
 #include <unistd.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <thread>
 #include <cstring>
 #include <fstream>
+#include <set>
 #include <sstream>
 
 #include "../sim/src/file_storage.h"
+#include "t5/call.h"
+#include "t5/json.h"
 #include "t5/cashu.h"
 #include "t5/bytes.h"
 #include "t5/event.h"
@@ -375,6 +385,377 @@ static void test_wireguard() {
     CHECK(!wg_open(key, blob, g));
 }
 
+// ------------------------------------------------------------ calls
+
+static bool wait_for(std::function<bool()> f, int ms = 2000) {
+    for (int i = 0; i < ms; i++) {
+        if (f()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return f();
+}
+
+static const char* kOfferSdp =
+    "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\n"
+    "m=audio 9 UDP/TLS/RTP/SAVPF 111 8 0\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\na=rtpmap:111 opus/48000/2\r\n"
+    "a=rtpmap:8 PCMA/8000\r\na=sendrecv\r\n"
+    "m=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 0.0.0.0\r\na=mid:1\r\na=rtpmap:96 VP8/90000\r\n";
+
+// What the state machine sees of the media: the test drives the hooks.
+struct FakeCtl {
+    std::mutex mu;
+    int made = 0, stopped = 0;
+    std::string remote;
+    std::vector<std::string> cands;
+    CallMedia::Hooks hooks;
+    bool fail_start = false;
+};
+
+struct FakeMedia : CallMedia {
+    std::shared_ptr<FakeCtl> c;
+    explicit FakeMedia(std::shared_ptr<FakeCtl> ctl) : c(std::move(ctl)) {}
+    bool start(bool offerer, const CallSettings&, Hooks h, std::string& err) override {
+        {
+            std::lock_guard<std::mutex> l(c->mu);
+            c->hooks = h;
+            if (c->fail_start) {
+                err = "no audio";
+                return false;
+            }
+        }
+        if (offerer && h.local_sdp) h.local_sdp(kOfferSdp);
+        return true;
+    }
+    void set_remote(const std::string& sdp, bool is_offer) override {
+        Hooks h;
+        {
+            std::lock_guard<std::mutex> l(c->mu);
+            c->remote = sdp;
+            h = c->hooks;
+        }
+        if (is_offer && h.local_sdp) h.local_sdp("v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 8\r\n");
+    }
+    void add_candidate(const std::string& cand) override {
+        std::lock_guard<std::mutex> l(c->mu);
+        c->cands.push_back(cand);
+    }
+    void set_muted(bool) override {}
+    void set_speaker(bool) override {}
+    void stop() override {
+        std::lock_guard<std::mutex> l(c->mu);
+        c->stopped++;
+    }
+    void counts(uint32_t& s, uint32_t& g) const override { s = g = 7; }
+};
+
+// Two phones joined by a fake messenger.
+struct Phone {
+    Key32 sk{}, pk{};
+    std::string hex;
+    std::shared_ptr<FakeCtl> ctl = std::make_shared<FakeCtl>();
+    std::mutex mu;
+    std::vector<Event> outbox;  // rumors sent
+    std::vector<int> kinds;
+    std::set<std::string> contacts;
+    std::unique_ptr<Calls> calls;
+    std::atomic<uint64_t> ms{1000};
+    std::atomic<int64_t> now{1700000000};
+    explicit Phone(uint8_t seed) {
+        sk.fill(seed);
+        xonly_pubkey(sk, pk);
+        hex = to_hex(pk);
+        auto ctl_ = ctl;
+        calls.reset(new Calls(
+            pk,
+            [this](const std::string& to, const Event& r, int wk, std::string&) {
+                std::lock_guard<std::mutex> l(mu);
+                outbox.push_back(r);
+                kinds.push_back(wk);
+                (void)to;
+                return true;
+            },
+            [ctl_] {
+                {
+                    std::lock_guard<std::mutex> l(ctl_->mu);
+                    ctl_->made++;
+                }
+                return std::unique_ptr<CallMedia>(new FakeMedia(ctl_));
+            },
+            [this](const std::string& p) { return contacts.count(p) > 0; }));
+        calls->set_clock([this] { return ms.load(); }, [this] { return now.load(); });
+    }
+    size_t sent() {
+        std::lock_guard<std::mutex> l(mu);
+        return outbox.size();
+    }
+    Event last() {
+        std::lock_guard<std::mutex> l(mu);
+        return outbox.back();
+    }
+    // Hands every new rumor to `to`.
+    size_t pumped = 0;
+    void pump(Phone& to) {
+        std::vector<Event> evs;
+        {
+            std::lock_guard<std::mutex> l(mu);
+            evs.assign(outbox.begin() + pumped, outbox.end());
+            pumped = outbox.size();
+        }
+        for (auto& e : evs) to.calls->on_rumor(e);
+    }
+};
+
+static void test_calls() {
+    // G.711 A-law: reference values and every code round-trips.
+    CHECK(alaw_encode(0) == 0xD5);
+    CHECK(alaw_decode(0xD5) == 8 && alaw_decode(0x55) == -8);
+    CHECK(alaw_encode(32767) == 0xAA && alaw_encode(-32768) == 0x2A);
+    CHECK(alaw_decode(0xAA) == 32256 && alaw_decode(0x2A) == -32256);
+    bool rt = true;
+    for (int a = 0; a < 256; a++) rt &= alaw_encode(alaw_decode(uint8_t(a))) == a;
+    CHECK(rt);
+    CHECK(alaw_encode(1000) == alaw_encode(1001));
+
+    // Signals look exactly like 0xchat's.
+    Key32 me = k32("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798");
+    std::string them = std::string(64, 'a');
+    CallSignal s;
+    s.type = SignalType::Offer;
+    s.to = them;
+    s.session_id = to_hex(me) + "-" + them;
+    s.sdp = kOfferSdp;
+    s.media = "audio";
+    s.at = 1700000000;
+    Event r = signal_rumor(me, s);
+    CHECK(r.kind == 25050 && r.sig.empty() && r.id == to_hex(r.compute_id()));
+    CHECK(r.tags.size() == 3 && r.tags[0] == Tag({"type", "offer"}) && r.tags[1] == Tag({"p", them}) &&
+          r.tags[2] == Tag({"e", ""}));
+    Json c = json_parse(r.content);
+    CHECK(c && json_str(cJSON_GetObjectItem(c.get(), "description"), "type") == "offer" &&
+          json_str(c.get(), "media") == "audio" && json_str(c.get(), "session_id") == s.session_id);
+    CallSignal back;
+    CHECK(parse_signal(r, them, back) && back.type == SignalType::Offer && back.sdp == kOfferSdp &&
+          back.offer_id == r.id && back.from == to_hex(me) && back.session_id == s.session_id);
+    CHECK(!parse_signal(r, std::string(64, 'b'), back));  // not for us
+    CHECK(signal_wrap_kind(SignalType::Offer) == 25050 && signal_wrap_kind(SignalType::Answer) == 25051);
+
+    // A candidate and a hang-up written by hand the way 0xchat writes them.
+    Event oc;
+    oc.pubkey = them;
+    oc.created_at = 1700000001;
+    oc.kind = 25050;
+    oc.tags = {{"type", "candidate"}, {"p", to_hex(me)}, {"e", r.id}};
+    oc.content =
+        "{\"candidate\":{\"sdpMLineIndex\":0,\"sdpMid\":\"0\",\"candidate\":\"candidate:1 1 udp 2122260223 "
+        "192.168.1.5 50000 typ host\"},\"session_id\":\"x-y\"}";
+    oc.id = to_hex(oc.compute_id());
+    CHECK(parse_signal(oc, to_hex(me), back) && back.type == SignalType::Candidate && back.offer_id == r.id &&
+          back.sdp_mid == "0" && back.candidate.find("typ host") != std::string::npos && back.session_id == "x-y");
+    oc.tags[0][1] = "disconnect";
+    oc.content = "{\"session_id\":\"x-y\",\"reason\":\"inCalling\"}";
+    CHECK(parse_signal(oc, to_hex(me), back) && back.reason == hangup::kBusy);
+    oc.tags.push_back({"h", "group"});
+    CHECK(!parse_signal(oc, to_hex(me), back));  // group calls aren't supported
+    oc.tags.pop_back();
+    oc.content = "{\"reason\":\"hangUp\"}";
+    CHECK(!parse_signal(oc, to_hex(me), back));  // needs a session
+
+    // Settings and server addresses.
+    CallSettings cs;
+    cs.anyone = true;
+    cs.relay_only = true;
+    cs.ice = {{"turn:vps.example.org:3478", "t5", "pw"}, {"stun:vps.example.org", "", ""}};
+    CallSettings cs2;
+    CHECK(parse_call_settings(call_settings_json(cs), cs2) && cs2.anyone && cs2.relay_only && cs2.enabled &&
+          cs2.ice.size() == 2 && cs2.ice[0].pass == "pw" && cs2.ice[1].url == "stun:vps.example.org");
+    std::string blob;
+    Key32 sk = k32("0000000000000000000000000000000000000000000000000000000000000003");
+    CHECK(call_settings_seal(sk, cs, blob) && blob.find("pw") == std::string::npos);
+    CHECK(call_settings_open(sk, blob, cs2) && cs2.ice[0].pass == "pw");
+    sk[0] ^= 1;
+    CHECK(!call_settings_open(sk, blob, cs2));
+    std::string e;
+    CHECK(ice_url_valid("turn:1.2.3.4:3478", e) && ice_url_valid("stun:host", e) &&
+          ice_url_valid("turn:host:3478?transport=udp", e));
+    CHECK(!ice_url_valid("turns:host:5349", e) && e.find("TLS") != std::string::npos);
+    CHECK(!ice_url_valid("turn:host:3478?transport=tcp", e) && !ice_url_valid("http://x", e) &&
+          !ice_url_valid("turn:", e) && !ice_url_valid("turn:host:99999", e) && !ice_url_valid("turn:a b", e));
+
+    // SDP: answer in the offer's shape, video refused, audio accepted.
+    std::string libpeer_answer =
+        "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 2\r\na=ice-ufrag:abcd\r\n"
+        "a=ice-pwd:0123456789abcdefghijkl\r\na=fingerprint:sha-256 AA:BB\r\na=setup:passive\r\n"
+        "m=audio 9 UDP/TLS/RTP/SAVPF 8\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:8 PCMA/8000\r\na=mid:2\r\na=sendrecv\r\n"
+        "a=candidate:1 1 UDP 2 10.0.0.2 4000 typ host\r\n";
+    std::string fit = sdp_fit_answer(libpeer_answer, kOfferSdp);
+    size_t ma = fit.find("m=audio"), mv = fit.find("m=video 0 ");
+    CHECK(ma != std::string::npos && mv != std::string::npos && ma < mv);
+    CHECK(fit.find("a=group:BUNDLE 0\r\n") != std::string::npos && fit.find("a=mid:2") == std::string::npos);
+    CHECK(fit.find("a=group:BUNDLE") == fit.rfind("a=group:BUNDLE"));  // only one BUNDLE line
+    CHECK(fit.find("a=rtpmap:96 ", mv) != std::string::npos);           // refused section keeps a codec
+    CHECK(fit.find("a=mid:0", ma) < mv && fit.find("a=mid:1", mv) != std::string::npos);
+    CHECK(fit.find("a=ice-ufrag:abcd", ma) < mv && fit.find("a=candidate:1", ma) < mv);
+    CHECK(sdp_audio_mid(kOfferSdp) == "0" && sdp_has_pcma(kOfferSdp));
+    CHECK(!sdp_has_pcma("v=0\r\nm=audio 9 RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\n"));
+    CHECK(sdp_has_pcma("v=0\r\nm=audio 9 RTP/SAVPF 0 8\r\n"));
+    std::string ro = sdp_relay_only(
+        "a=candidate:1 1 UDP 2 10.0.0.2 4000 typ host\r\na=candidate:2 1 UDP 1 5.6.7.8 50000 typ relay raddr "
+        "0.0.0.0 rport 0\r\n");
+    CHECK(ro.find("typ host") == std::string::npos && ro.find("typ relay") != std::string::npos);
+
+    // The state machine, two phones.
+    {
+        Phone a(1), b(2);
+        b.contacts.insert(a.hex);
+        std::string err;
+        CHECK(a.calls->call(b.hex, err) && a.calls->info().state == CallState::Calling);
+        CHECK(wait_for([&] { return a.sent() == 1; }));
+        Event offer = a.last();
+        CHECK(offer.tag_value("type") == "offer" && offer.tag_value("e").empty());
+        a.pump(b);
+        CHECK(b.calls->info().state == CallState::Ringing && b.calls->info().peer == a.hex && !b.calls->info().outgoing);
+        CHECK(!b.calls->call(a.hex, err));  // busy
+        CHECK(b.calls->answer(err) && b.calls->info().state == CallState::Connecting);
+        CHECK(wait_for([&] { return b.sent() == 1; }));
+        Event ans = b.last();
+        CHECK(ans.tag_value("type") == "answer" && ans.tag_value("e") == offer.id);
+        {
+            std::lock_guard<std::mutex> l(b.ctl->mu);
+            CHECK(b.ctl->remote == kOfferSdp);
+        }
+        b.pump(a);
+        CHECK(a.calls->info().state == CallState::Connecting);
+        CHECK(wait_for([&] {
+            std::lock_guard<std::mutex> l(a.ctl->mu);
+            return !a.ctl->remote.empty();
+        }));
+        // A late candidate goes straight to the media.
+        CallSignal cand;
+        cand.type = SignalType::Candidate;
+        cand.to = a.hex;
+        cand.session_id = a.hex + "-" + b.hex;
+        cand.offer_id = offer.id;
+        cand.candidate = "candidate:9 1 udp 1 1.2.3.4 5 typ srflx";
+        cand.at = a.now;
+        a.calls->on_rumor(signal_rumor(b.pk, cand));
+        CHECK(wait_for([&] {
+            std::lock_guard<std::mutex> l(a.ctl->mu);
+            return a.ctl->cands.size() == 1;
+        }));
+        // Audio up on both.
+        CallMedia::Hooks ha, hb;
+        {
+            std::lock_guard<std::mutex> l(a.ctl->mu);
+            ha = a.ctl->hooks;
+        }
+        {
+            std::lock_guard<std::mutex> l(b.ctl->mu);
+            hb = b.ctl->hooks;
+        }
+        ha.state(MediaState::Connected);
+        hb.state(MediaState::Connected);
+        CHECK(a.calls->info().state == CallState::Active && b.calls->info().state == CallState::Active);
+        a.calls->hang_up();
+        CHECK(a.calls->info().state == CallState::Ended && a.calls->info().end_text == "Call ended");
+        CHECK(wait_for([&] { return a.sent() == 2; }));
+        CHECK(a.last().tag_value("type") == "disconnect" && a.last().content.find("hangUp") != std::string::npos);
+        a.pump(b);
+        CHECK(b.calls->info().state == CallState::Ended);
+        CHECK(wait_for([&] {
+            std::lock_guard<std::mutex> l(a.ctl->mu);
+            return a.ctl->stopped == 1;
+        }));
+        a.ms += 5000;
+        a.calls->tick();
+        CHECK(a.calls->info().state == CallState::Idle);
+        // A late hook from the finished call changes nothing.
+        ha.state(MediaState::Failed);
+        CHECK(a.calls->info().state == CallState::Idle);
+    }
+    {
+        // Strangers are ignored without a word unless "anyone" is on.
+        Phone a(3), b(4);
+        std::string err;
+        CHECK(a.calls->call(b.hex, err));
+        CHECK(wait_for([&] { return a.sent() == 1; }));
+        a.pump(b);
+        CHECK(b.calls->info().state == CallState::Idle && b.sent() == 0);
+        CallSettings any;
+        any.anyone = true;
+        b.calls->set_settings(any);
+        a.pumped = 0;
+        a.pump(b);
+        CHECK(b.calls->info().state == CallState::Ringing);
+        // A second caller hears "busy".
+        Phone c(5);
+        CHECK(c.calls->call(b.hex, err));
+        CHECK(wait_for([&] { return c.sent() == 1; }));
+        c.pump(b);
+        CHECK(wait_for([&] { return b.sent() == 1; }));
+        CHECK(b.last().content.find("inCalling") != std::string::npos && b.last().tag_value("p") == c.hex);
+        b.pump(c);  // only the busy message so far
+        CHECK(c.calls->info().state == CallState::Ended && c.calls->info().end_text == "They're on another call");
+        // Nobody answers: the caller gives up after a minute, the callee sees a missed call.
+        a.ms += 61000;
+        a.calls->tick();
+        CHECK(a.calls->info().state == CallState::Ended && a.calls->info().end_text == "No answer");
+        CHECK(wait_for([&] { return a.sent() == 2; }));
+        CHECK(a.last().content.find("\"timeout\"") != std::string::npos);
+        a.pump(b);
+        CHECK(b.calls->info().state == CallState::Ended && b.calls->info().end_text == "Missed call");
+    }
+    {
+        // Old signals are dropped; declining sends "reject"; calls can be turned off.
+        Phone a(6), b(7);
+        b.contacts.insert(a.hex);
+        std::string err;
+        CHECK(a.calls->call(b.hex, err));
+        CHECK(wait_for([&] { return a.sent() == 1; }));
+        a.pump(b);
+        CHECK(b.calls->info().state == CallState::Ringing);
+        b.calls->decline();
+        CHECK(b.calls->info().end_text == "Declined");
+        CHECK(wait_for([&] { return b.sent() == 1; }));
+        CHECK(b.last().content.find("\"reject\"") != std::string::npos);
+        b.pump(a);
+        CHECK(a.calls->info().state == CallState::Ended && a.calls->info().end_text == "They declined");
+        Event old = a.last();
+        // An offer from three minutes ago doesn't ring.
+        b.ms += 10000;
+        b.calls->tick();
+        CallSignal o;
+        o.type = SignalType::Offer;
+        o.to = b.hex;
+        o.session_id = "s";
+        o.sdp = kOfferSdp;
+        o.at = b.now - 180;
+        b.calls->on_rumor(signal_rumor(a.pk, o));
+        CHECK(b.calls->info().state == CallState::Idle);
+        CallSettings off;
+        off.enabled = false;
+        b.calls->set_settings(off);
+        o.at = b.now;
+        b.calls->on_rumor(signal_rumor(a.pk, o));
+        CHECK(b.calls->info().state == CallState::Idle && b.sent() == 1);
+        // No G.711 in the offer: declined.
+        b.calls->set_settings(CallSettings());
+        o.sdp = "v=0\r\nm=audio 9 RTP/SAVPF 111\r\na=rtpmap:111 opus/48000/2\r\n";
+        b.calls->on_rumor(signal_rumor(a.pk, o));
+        CHECK(b.calls->info().state == CallState::Idle);
+        CHECK(wait_for([&] { return b.sent() == 2; }));
+        (void)old;
+    }
+    {
+        // Media that can't start ends the call with its reason.
+        Phone a(8), b(9);
+        a.ctl->fail_start = true;
+        std::string err;
+        CHECK(a.calls->call(b.hex, err));
+        CHECK(wait_for([&] { return a.calls->info().state == CallState::Ended; }));
+        CHECK(a.calls->info().end_text == "no audio" && a.sent() == 0);
+    }
+}
+
 int main(int argc, char** argv) {
     setenv("T5_QUIET", "1", 1);
     test_nip44(argc > 1 ? argv[1] : "tests/nip44.vectors.json");
@@ -384,6 +765,7 @@ int main(int argc, char** argv) {
     test_uri();
     test_cashu();
     test_wireguard();
+    test_calls();
 #ifdef T5_TEST_QR
     test_qr();
 #endif

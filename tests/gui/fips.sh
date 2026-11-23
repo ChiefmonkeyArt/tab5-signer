@@ -57,7 +57,7 @@ pin() { for d in $(echo "$1" | grep -o .); do IFS=: read -r x y <<<"${KEYS[$d]}"
 tap 360 750; pin 480715; tap 580 1134 1; pin 480715; tap 580 1134 3
 tap ${SET_X:-360} ${SET_Y:-731} 1.5    # Settings
 shot settings
-tap ${FIPS_X:-360} ${FIPS_Y:-549} 2    # FIPS mesh
+tap ${FIPS_X:-360} ${FIPS_Y:-418} 2    # FIPS mesh
 shot fips
 tap 50 55 1; tap 50 55 1.5             # back to Settings, home
 tap 568 245 1.5                        # Messages

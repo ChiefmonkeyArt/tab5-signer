@@ -40,7 +40,7 @@ pin() { for d in $(echo "$1" | grep -o .); do IFS=: read -r x y <<<"${KEYS[$d]}"
 tap 360 750; pin 480715; tap 580 1134 1; pin 480715; tap 580 1134 3
 tap ${SET_X:-360} ${SET_Y:-731} 3      # Settings
 shot settings
-tap ${WG_X:-360} ${WG_Y:-672} 1.5      # WireGuard VPN
+tap ${WG_X:-360} ${WG_Y:-542} 1.5      # WireGuard VPN
 shot vpn_empty
 tap ${KEY_X:-360} ${KEY_Y:-440} 1.5    # Make a key on this Tab5
 shot vpn_key
@@ -67,7 +67,7 @@ xdotool search --sync --name "Torii Companion" windowmove 0 0
 sleep 0.5
 pin 480715; tap 580 1134 3
 tap ${SET_X:-360} ${SET_Y:-731} 3
-tap ${WG_X:-360} ${WG_Y:-672} 1.5
+tap ${WG_X:-360} ${WG_Y:-542} 1.5
 shot vpn_restart
 D=$(compare -metric AE "$OUT/vpn_off.png" "$OUT/vpn_restart.png" null: 2>&1 || true)
 [ "${D%% *}" -lt 2000 ] 2>/dev/null || { echo "FAIL: settings differ after restart ($D)"; exit 1; }

@@ -1,13 +1,15 @@
 // t5sim: the Tab5 touch interface in a window on the laptop.
 //
 //   t5sim [--data DIR] [--relay wss://...]... [--scale 0.625]
-//         [--mic-wav FILE] [--speaker-out FILE]
+//         [--mic-wav FILE] [--speaker-out FILE] [--call-wav FILE] [--call-out FILE]
 //         [--update-publisher NPUB_OR_HEX] [--update-relay URL]...
 //
 // Updates are downloaded and checked as on the Tab5, then saved as
 // <data>/update.bin instead of being flashed.
 // The clanker's mic uses the laptop microphone. --mic-wav sends a WAV file
 // instead (for tests); --speaker-out also saves each reply it plays.
+// Voice calls use the laptop microphone and speaker at 8 kHz. --call-wav
+// sends a WAV file (looped) instead and --call-out saves what you hear.
 //
 // The window shows the 720 x 1280 Tab5 screen scaled down. Click to tap.
 // There is no camera: the "Scan" screen takes a pasted code instead
@@ -21,13 +23,18 @@
 #include <fstream>
 #include <sys/utsname.h>
 #include <iterator>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "file_storage.h"
 #include "lvgl.h"
 #include "t5/bytes.h"
+#include "t5/call.h"
 #include "t5/clanker.h"
 #include "t5/nip19.h"
 #include "t5apps.h"
@@ -166,6 +173,130 @@ static void sim_play(const std::vector<int16_t>& pcm, int rate) {
     SDL_PauseAudioDevice(spk_dev, 0);
 }
 
+// ---- laptop audio for voice calls: 8 kHz mono, 20 ms frames ----
+static std::string call_wav, call_out;
+
+class SimCallAudio : public CallAudio {
+   public:
+    bool open(std::string& err) override {
+        std::lock_guard<std::mutex> l(mu_);
+        closed_ = false;
+        next_ = std::chrono::steady_clock::now();
+        if (!call_wav.empty()) {
+            std::ifstream f(call_wav, std::ios::binary);
+            std::string w((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            std::vector<int16_t> pcm;
+            int rate = 0;
+            if (!t5::wav_decode(w, pcm, rate) || pcm.empty() || rate <= 0) {
+                err = "--call-wav: not a 16-bit WAV";
+                return false;
+            }
+            wav_.resize(size_t(double(pcm.size()) * 8000 / rate));
+            for (size_t i = 0; i < wav_.size(); i++)
+                wav_[i] = pcm[std::min(pcm.size() - 1, size_t(double(i) * rate / 8000))];
+            if (wav_.size() < kCallFrame) wav_.resize(kCallFrame);
+            return true;
+        }
+        if (!audio_init()) {
+            err = "No audio on this computer";
+            return false;
+        }
+        SDL_AudioSpec want{}, got{};
+        want.freq = 8000;
+        want.format = AUDIO_S16SYS;
+        want.channels = 1;
+        want.samples = kCallFrame;
+        want.callback = [](void* u, Uint8* b, int n) {
+            auto* me = static_cast<SimCallAudio*>(u);
+            std::lock_guard<std::mutex> l(me->mu_);
+            const int16_t* p = reinterpret_cast<const int16_t*>(b);
+            if (me->mic_.size() < 8000) me->mic_.insert(me->mic_.end(), p, p + n / 2);  // 1 s cap
+            me->cv_.notify_all();
+        };
+        want.userdata = this;
+        mic_ = {};
+        in_ = SDL_OpenAudioDevice(nullptr, 1, &want, &got, 0);
+        SDL_AudioSpec ow{}, og{};
+        ow.freq = 8000;
+        ow.format = AUDIO_S16SYS;
+        ow.channels = 1;
+        ow.samples = kCallFrame;
+        out_ = SDL_OpenAudioDevice(nullptr, 0, &ow, &og, 0);
+        if (!in_ || !out_) {
+            err = std::string("No microphone or speaker: ") + SDL_GetError();
+            close_devices();
+            return false;
+        }
+        SDL_PauseAudioDevice(in_, 0);
+        SDL_PauseAudioDevice(out_, 0);
+        return true;
+    }
+    bool read(int16_t* frame) override {
+        std::unique_lock<std::mutex> l(mu_);
+        if (!call_wav.empty()) {
+            // Paced like a real microphone.
+            next_ += std::chrono::milliseconds(20);
+            if (cv_.wait_until(l, next_, [this] { return closed_; })) return false;
+            for (size_t i = 0; i < kCallFrame; i++) frame[i] = wav_[(pos_ + i) % wav_.size()];
+            pos_ = (pos_ + kCallFrame) % wav_.size();
+            return true;
+        }
+        if (!cv_.wait_for(l, std::chrono::milliseconds(500),
+                          [this] { return closed_ || mic_.size() >= kCallFrame; }) ||
+            closed_)
+            return false;
+        for (size_t i = 0; i < kCallFrame; i++) {
+            frame[i] = mic_.front();
+            mic_.pop_front();
+        }
+        return true;
+    }
+    void write(const int16_t* frame) override {
+        std::lock_guard<std::mutex> l(mu_);
+        if (!call_out.empty()) {
+            heard_.insert(heard_.end(), frame, frame + kCallFrame);
+            if (heard_.size() % 8000 == 0) save_heard();  // once a second
+        }
+        if (out_) {
+            int16_t f[kCallFrame];
+            for (size_t i = 0; i < kCallFrame; i++) f[i] = int16_t(frame[i] * (loud_ ? 1.0 : 0.4));
+            if (SDL_GetQueuedAudioSize(out_) < 8000 * 2 / 5) SDL_QueueAudio(out_, f, sizeof f);  // ≤200 ms behind
+        }
+    }
+    void close() override {
+        std::lock_guard<std::mutex> l(mu_);
+        closed_ = true;
+        cv_.notify_all();
+        if (!call_out.empty() && !heard_.empty()) save_heard();
+        close_devices();
+    }
+    void set_speaker(bool loud) override {
+        std::lock_guard<std::mutex> l(mu_);
+        loud_ = loud;
+    }
+    ~SimCallAudio() override { close(); }
+
+   private:
+    static constexpr size_t kCallFrame = 160;
+    void save_heard() {
+        t5::Bytes w = t5::wav_encode(heard_, 8000);
+        std::ofstream(call_out, std::ios::binary).write(reinterpret_cast<const char*>(w.data()), long(w.size()));
+    }
+    void close_devices() {
+        if (in_) SDL_CloseAudioDevice(in_);
+        if (out_) SDL_CloseAudioDevice(out_);
+        in_ = out_ = 0;
+    }
+    std::mutex mu_;
+    std::condition_variable cv_;
+    bool closed_ = false, loud_ = true;
+    std::deque<int16_t> mic_;
+    std::vector<int16_t> wav_, heard_;
+    size_t pos_ = 0;
+    std::chrono::steady_clock::time_point next_;
+    SDL_AudioDeviceID in_ = 0, out_ = 0;
+};
+
 // Saves an update as <data>/update.bin (via a .part file) instead of flashing it.
 class FileUpdateSink : public UpdateSink {
    public:
@@ -239,6 +370,8 @@ int main(int argc, char** argv) {
         else if (a == "--scale" && i + 1 < argc) scale = std::strtof(argv[++i], nullptr);
         else if (a == "--mic-wav" && i + 1 < argc) mic_wav = argv[++i];
         else if (a == "--speaker-out" && i + 1 < argc) speaker_out = argv[++i];
+        else if (a == "--call-wav" && i + 1 < argc) call_wav = argv[++i];
+        else if (a == "--call-out" && i + 1 < argc) call_out = argv[++i];
         else if (a == "--update-publisher" && i + 1 < argc) update_pub = argv[++i];
         else if (a == "--update-relay" && i + 1 < argc) update_relays.push_back(argv[++i]);
         else if (a == "--fips" && i + 1 < argc) fips_daemon = argv[++i];
@@ -246,7 +379,7 @@ int main(int argc, char** argv) {
         else {
             std::fprintf(stderr,
                          "usage: t5sim [--data DIR] [--relay URL]... [--scale 0.625] [--mic-wav FILE] "
-                         "[--speaker-out FILE]\n             [--update-publisher NPUB] [--update-relay URL]... "
+                         "[--speaker-out FILE] [--call-wav FILE] [--call-out FILE]\n             [--update-publisher NPUB] [--update-relay URL]... "
                          "[--fips HOST:PORT --fips-pub NPUB]\n");
             return 2;
         }
@@ -268,6 +401,7 @@ int main(int argc, char** argv) {
         acfg.quest.score_relays = acfg.quest.profile_relays = relays;
     }
     acfg.fips = {fips_daemon, fips_pub};  // the default until set in Settings
+    acfg.call_audio = [] { return std::make_shared<SimCallAudio>(); };
     CompanionApps apps(st, pool, signer, acfg);
 
     lv_init();

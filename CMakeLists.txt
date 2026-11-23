@@ -101,3 +101,31 @@ target_include_directories(test_clanker PRIVATE sim/src)
 add_executable(test_fips_dm tests/fips/test_fips_dm.cpp sim/src/file_storage.cpp)
 target_link_libraries(test_fips_dm t5core)
 target_include_directories(test_fips_dm PRIVATE sim/src)
+
+# Calls (stage 13): libpeer (MIT) for WebRTC, libsrtp (BSD-3) for SRTP and
+# speexdsp (BSD-3) for echo cancelling. All vendored, see third_party/*/VENDORED.md.
+set(TP ${CMAKE_SOURCE_DIR}/third_party)
+file(GLOB SRTP_SRC ${TP}/libsrtp/srtp/*.c ${TP}/libsrtp/crypto/*/*.c)
+add_library(srtp2 STATIC ${SRTP_SRC})
+target_include_directories(srtp2 PUBLIC ${TP}/libsrtp/include ${TP}/libsrtp/shim ${TP}/libsrtp/crypto/include
+                           PRIVATE ${TP}/libsrtp)
+target_compile_definitions(srtp2 PRIVATE HAVE_CONFIG_H)
+target_link_libraries(srtp2 PUBLIC ${MBEDTLS} ${MBEDX509} ${MBEDCRYPTO})
+set(PEER_SRC address.c agent.c base64.c dtls_srtp.c ice.c mdns.c peer.c peer_connection.c ports.c rtcp.c rtp.c
+             sctp.c sdp.c socket.c stun.c utils.c)
+list(TRANSFORM PEER_SRC PREPEND ${TP}/libpeer/src/)
+add_library(peer STATIC ${PEER_SRC})
+target_include_directories(peer PUBLIC ${TP}/libpeer/include PRIVATE ${TP}/libpeer/src ${CJSON_INCLUDE_DIRS})
+target_compile_definitions(peer PRIVATE CONFIG_USE_USRSCTP=0 DISABLE_PEER_SIGNALING=1 AGENT_MAX_CANDIDATES=20 LOG_REDIRECT=1)
+target_compile_options(peer PRIVATE -Wall -Wno-sign-compare -Wno-unused-variable -Wno-unused-function -Wno-pointer-sign -Wno-format-truncation -Wno-unused-but-set-variable -Wno-switch -Wno-discarded-qualifiers)
+target_link_libraries(peer PUBLIC srtp2 ${CJSON_LIBRARIES} Threads::Threads)
+set(SPX ${TP}/speexdsp/libspeexdsp)
+add_library(speexdsp STATIC ${SPX}/mdf.c ${SPX}/preprocess.c ${SPX}/fftwrap.c ${SPX}/kiss_fft.c ${SPX}/kiss_fftr.c
+                            ${SPX}/filterbank.c)
+target_include_directories(speexdsp PUBLIC ${TP}/speexdsp/include PRIVATE ${SPX})
+target_compile_definitions(speexdsp PRIVATE HAVE_CONFIG_H)
+target_compile_options(speexdsp PRIVATE -w)
+target_link_libraries(speexdsp PUBLIC m)
+target_link_libraries(t5core PUBLIC peer speexdsp)
+target_include_directories(t5core PRIVATE ${TP}/libpeer/src)
+target_compile_definitions(t5core PRIVATE T5_HAVE_PEER=1)
