@@ -26,6 +26,7 @@ static bool sntp_started = false;
 // keeps the radio busy, so scans come back empty.
 static std::atomic<bool> want{false};
 static std::atomic<bool> scanning{false};
+static std::atomic<int> last_reason{0};
 
 static void fill(uint8_t* dst, size_t cap, const std::string& v) {
     std::memcpy(dst, v.data(), std::min(cap, v.size()));
@@ -34,7 +35,12 @@ static void fill(uint8_t* dst, size_t cap, const std::string& v) {
 static void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
         if (want) esp_wifi_connect();
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_CONNECTED) {
+        ESP_LOGI(TAG, "joined, waiting for an IP address");
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        auto* d = static_cast<wifi_event_sta_disconnected_t*>(data);
+        last_reason = d ? d->reason : 0;
+        if (!scanning) ESP_LOGW(TAG, "join failed, reason %d", int(last_reason));
         connected = false;
         if (want && !scanning) esp_wifi_connect();  // keep trying; the driver backs off
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
@@ -123,7 +129,19 @@ bool wifi_online() { return connected; }
 std::string wifi_status() {
     std::lock_guard<std::mutex> l(mu);
     if (connected) return "Connected to " + ssid_now;
-    if (!ssid_now.empty()) return "Joining " + ssid_now + "...";
+    if (!ssid_now.empty()) {
+        switch (last_reason.load()) {
+            case WIFI_REASON_AUTH_FAIL:
+            case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+            case WIFI_REASON_HANDSHAKE_TIMEOUT:
+            case WIFI_REASON_MIC_FAILURE:
+                return "Can't join " + ssid_now + ": check the password";
+            case WIFI_REASON_NO_AP_FOUND:
+                return "Can't find " + ssid_now + " (the Tab5 needs 2.4 GHz)";
+            default:
+                return "Joining " + ssid_now + "...";
+        }
+    }
     return "Not connected";
 }
 
