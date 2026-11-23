@@ -1,0 +1,14 @@
+[package]
+name = "cordn-interop"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+mls-rs = { path = "../mls-rs/mls-rs", default-features = false, features = ["std", "private_message", "out_of_order", "tree_index", "fast_serialize"] }
+mls-rs-crypto-rustcrypto = { path = "../mls-rs/mls-rs-crypto-rustcrypto" }
+serde_json = "1"
+base64 = "0.22"
+sha2 = "0.10"
+hex = "0.4"
+chacha20poly1305 = "0.10"
+rand_core = { version = "0.6", features = ["getrandom"] }

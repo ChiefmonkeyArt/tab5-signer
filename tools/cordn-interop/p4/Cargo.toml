@@ -1,0 +1,19 @@
+[package]
+name = "cordn_mls_p4"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+mls-rs = { path = "../mls-rs/mls-rs", default-features = false, features = ["private_message", "out_of_order", "tree_index", "fast_serialize"] }
+mls-rs-crypto-rustcrypto = { path = "../mls-rs/mls-rs-crypto-rustcrypto", default-features = false }
+getrandom = { version = "0.4", default-features = false }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = false
