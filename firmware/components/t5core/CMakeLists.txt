@@ -52,7 +52,7 @@ if(T5_FIPS_OK)
   set(FIPS_TRIPLE riscv32imafc-esp-espidf)
   set(FIPS_TARGET_DIR ${CMAKE_BINARY_DIR}/fips-target)
   set(FIPS_LIB ${FIPS_TARGET_DIR}/${FIPS_TRIPLE}/release/libt5fips.a)
-  file(GLOB FIPS_RS ${ROOT}/fips/src/*.rs)
+  file(GLOB FIPS_RS ${ROOT}/fips/src/*.rs ${ROOT}/mls/src/*.rs)
   add_custom_command(
     OUTPUT ${FIPS_LIB}
     COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${FIPS_TARGET_DIR}
@@ -60,7 +60,7 @@ if(T5_FIPS_OK)
             ${T5_CARGO} +${T5_FIPS_TOOLCHAIN} build --release --locked --lib
             --target ${FIPS_TRIPLE} -Zbuild-std=std,panic_abort
             --manifest-path ${ROOT}/fips/Cargo.toml
-    DEPENDS ${FIPS_RS} ${ROOT}/fips/Cargo.toml ${ROOT}/fips/Cargo.lock
+    DEPENDS ${FIPS_RS} ${ROOT}/fips/Cargo.toml ${ROOT}/fips/Cargo.lock ${ROOT}/mls/Cargo.toml
     COMMENT "Building the FIPS node for the ESP32-P4 (cargo ${T5_FIPS_TOOLCHAIN})"
     VERBATIM)
   add_custom_target(t5fips_build DEPENDS ${FIPS_LIB})

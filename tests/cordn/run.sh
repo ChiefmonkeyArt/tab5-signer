@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage 14 step 2: the Tab5's Cordn client (C++) against a real cordn-rs
+# Stage 14: the Tab5's Cordn client and MLS (t5::mls) against a real cordn-rs
 # coordinator on a local relay, with a Node member using Cordn's own code.
 # First run fetches Cordn, mls-rs and cordn-rs into tools/cordn-interop/.
 set -euo pipefail
@@ -11,7 +11,6 @@ CORDN_REV=c07a83f MLSRS_REV=67fc7e2 CORDNRS_REV=v0.5.1-next.3
 git -C "$I/cordn" checkout -q "$CORDN_REV"; git -C "$I/mls-rs" checkout -q "$MLSRS_REV"
 (cd "$I/cordn" && npx -y pnpm@10.17.1 install --frozen-lockfile >/dev/null)
 [ -f "$I/tsx/node_modules/tsx/dist/esm/index.mjs" ] || (mkdir -p "$I/tsx" && echo "{}" > "$I/tsx/package.json" && npm i --prefix "$I/tsx" tsx >/dev/null)
-(cd "$I/host" && cargo build --release -q 2>/dev/null)
 SERVER_BIN=${CORDN_SERVER_BIN:-$I/cordn-rs/target/release/cordn-server}
 if [ ! -x "$SERVER_BIN" ]; then
   [ -d "$I/cordn-rs" ] || git clone -q https://github.com/Cordn-msg/cordn-rs "$I/cordn-rs"
@@ -33,7 +32,7 @@ CORDN_SERVER_PRIVATE_KEY=$SK CORDN_RELAY_URLS=ws://127.0.0.1:$PORT CORDN_RATE_LI
 for i in $(seq 100); do grep -q "server_pubkey" "$D/server.log" 2>/dev/null && break; sleep 0.1; done
 SERVER=$(grep -o "pubkey    [0-9a-f]*" "$D/server.log" | head -1 | awk '{print $2}')
 echo "coordinator $SERVER"
-"$ROOT/build/test_cordn" "$D" ws://127.0.0.1:$PORT "$SERVER" "$I/host/target/release/cordn-interop" >"$D/tab.log" 2>&1 &
+"$ROOT/build/test_cordn" "$D" ws://127.0.0.1:$PORT "$SERVER" >"$D/tab.log" 2>&1 &
 T=$!
 for i in $(seq 100); do grep -q "^tab " "$D/tab.log" && break; sleep 0.1; done
 TAB=$(grep -o "^tab [0-9a-f]*" "$D/tab.log" | cut -d' ' -f2)

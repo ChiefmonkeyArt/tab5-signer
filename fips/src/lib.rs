@@ -15,6 +15,9 @@
 
 pub mod frame;
 
+// MLS for Cordn rooms; its t5mls_* C functions are exported from this archive.
+extern crate t5mls;
+
 use std::collections::VecDeque;
 use std::ffi::{c_char, c_void, CStr};
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
