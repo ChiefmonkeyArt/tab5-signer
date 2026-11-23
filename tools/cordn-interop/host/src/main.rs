@@ -79,12 +79,15 @@ fn main() {
             "kp" => {
                 let m = cl.as_ref().unwrap().generate_key_package_message(ExtensionList::default(), ExtensionList::default(), None).unwrap();
                 let b = m.mls_encode_to_vec().unwrap();
-                json!({"kp": B64.encode(&b[4..])}) // strip MLSMessage header: raw KeyPackage like Cordn
+                let cs = RustCryptoProvider::default().cipher_suite_provider(CS).unwrap();
+                let r = m.into_key_package().unwrap().to_reference(&cs).unwrap();
+                // strip MLSMessage header: raw KeyPackage like Cordn; ref = MLS KeyPackageRef (hex)
+                json!({"kp": B64.encode(&b[4..]), "ref": hex::encode(r.as_ref())})
             }
             "join" => {
                 let w = MlsMessage::from_bytes(&B64.decode(r["welcome"].as_str().unwrap()).unwrap()).unwrap();
                 let (g, _) = cl.as_ref().unwrap().join_group(None, &w, None).unwrap();
-                let o = json!({"epoch": g.current_epoch(), "members": members(&g), "name": meta_name(&g), "exporter": hex::encode(key(&g))});
+                let o = json!({"gid": String::from_utf8_lossy(g.group_id()), "epoch": g.current_epoch(), "members": members(&g), "name": meta_name(&g), "exporter": hex::encode(key(&g))});
                 grp = Some(g); o
             }
             "process" => {
