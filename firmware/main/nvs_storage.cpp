@@ -6,6 +6,7 @@
 #include <esp_random.h>
 #include <nvs_flash.h>
 
+#include "flash_guard.h"
 #include "t5/crypto.h"
 
 namespace t5 {
@@ -45,23 +46,33 @@ bool NvsStorage::begin() {
     return nvs_open_from_partition(PART, "t5", NVS_READWRITE, &h_) == ESP_OK;
 }
 
+// Called from threads with PSRAM stacks too; flash access has to run on an internal-RAM stack.
 bool NvsStorage::get(const std::string& key, Bytes& out) {
-    size_t len = 0;
     std::string k = nvs_key(key);
-    if (nvs_get_blob(h_, k.c_str(), nullptr, &len) != ESP_OK) return false;
-    out.resize(len);
-    return nvs_get_blob(h_, k.c_str(), out.data(), &len) == ESP_OK;
+    bool ok = false;
+    on_internal_stack([&] {
+        size_t len = 0;
+        if (nvs_get_blob(h_, k.c_str(), nullptr, &len) != ESP_OK) return;
+        out.resize(len);
+        ok = nvs_get_blob(h_, k.c_str(), out.data(), &len) == ESP_OK;
+    });
+    return ok;
 }
 
 bool NvsStorage::put(const std::string& key, const Bytes& v) {
     std::string k = nvs_key(key);
-    return nvs_set_blob(h_, k.c_str(), v.data(), v.size()) == ESP_OK && nvs_commit(h_) == ESP_OK;
+    bool ok = false;
+    on_internal_stack([&] { ok = nvs_set_blob(h_, k.c_str(), v.data(), v.size()) == ESP_OK && nvs_commit(h_) == ESP_OK; });
+    return ok;
 }
 
 bool NvsStorage::erase(const std::string& key) {
     std::string k = nvs_key(key);
-    esp_err_t e = nvs_erase_key(h_, k.c_str());
-    nvs_commit(h_);
+    esp_err_t e = ESP_OK;
+    on_internal_stack([&] {
+        e = nvs_erase_key(h_, k.c_str());
+        nvs_commit(h_);
+    });
     return e == ESP_OK || e == ESP_ERR_NVS_NOT_FOUND;
 }
 

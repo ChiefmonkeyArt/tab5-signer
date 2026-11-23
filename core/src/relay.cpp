@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <deque>
+#include <system_error>
 
 #include "t5/platform.h"
 #include "t5/ws.h"
@@ -50,8 +51,13 @@ void RelayPool::set_relays(const std::vector<std::string>& urls) {
             if (have) continue;
             auto c = std::make_shared<Conn>();
             c->url = u;
+            try {
+                c->th = std::thread([this, c] { run(c); });
+            } catch (const std::system_error&) {
+                // Out of memory for another thread: skip this relay rather than crash.
+                continue;
+            }
             conns_.push_back(c);
-            c->th = std::thread([this, c] { run(c); });
         }
     }
     for (auto& c : drop)
