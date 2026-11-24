@@ -87,6 +87,8 @@ class Messenger {
     void mark_read(const std::string& peer);
     int unread_total() const;
     std::string name_of(const std::string& peer) const;  // name or short npub
+    // Looks up someone's profile name (kind 0) once, for name_of. Teams rooms use it.
+    void want_name(const std::string& peer);
 
     // npub, nprofile, hex or nostr: URI. Starts a conversation (no message yet).
     bool add_contact(const std::string& who, std::string& peer, std::string& err);

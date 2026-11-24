@@ -16,7 +16,9 @@
 #include "t5/platform.h"
 #include "t5/mesh.h"
 #include "t5/quest.h"
+#include "t5/teams.h"
 #include "t5/till.h"
+#include "teams_ui.h"
 #include "till_ui.h"
 
 namespace t5 {
@@ -29,6 +31,7 @@ struct CompanionApps::Impl {
     Till till{st, signer};
     Fips fips{}; // before msgs: the messenger points at it until it is destroyed
     Messenger msgs{st, signer};
+    Teams teams{st, signer};  // Torii Teams rooms (stage 14)
     QuestCompanion quest{cfg.quest};
     Mesh mesh{st};
     Clanker clanker{st, signer};
@@ -171,6 +174,16 @@ struct CompanionApps::Impl {
 CompanionApps::CompanionApps(Storage& st, RelayPool& pool, Signer& signer, AppsConfig cfg)
     : d_(new Impl{st, pool, signer, std::move(cfg)}) {
     dm_attach(d_->msgs);
+    d_->teams.name_of = [this](const std::string& p) {
+        d_->msgs.want_name(p);
+        return d_->msgs.name_of(p);
+    };
+    teams_attach(d_->teams);
+    auto dm_changed = d_->msgs.on_change;  // names learned there show in Teams too
+    d_->msgs.on_change = [dm_changed] {
+        if (dm_changed) dm_changed();
+        teams_refresh();
+    };
     mesh_attach(d_->mesh);
 }
 CompanionApps::~CompanionApps() = default;
@@ -184,8 +197,10 @@ void CompanionApps::on_unlock() {
     if (!d_->fips_start(err)) T5LOG("fips", "not started: %s", err.c_str());
     d_->mesh.start();
     d_->clanker.open(err);
+    if (!d_->teams.open(err)) T5LOG("teams", "not started: %s", err.c_str());
 }
 void CompanionApps::on_lock() {
+    d_->teams.close();
     d_->clanker.close();
     d_->mesh.stop();
     d_->fips.stop();
@@ -213,7 +228,8 @@ std::vector<std::pair<std::string, std::function<void()>>> CompanionApps::settin
                  h.forget = [this] { d_->wg_forget(); };
                  vpn_show(h);
              }},
-            {"Calls", [] { call_settings_show(); }}};
+            {"Calls", [] { call_settings_show(); }},
+            {"Torii Teams", [this] { teams_open_settings(d_->teams); }}};
 }
 
 std::vector<HomeApp> CompanionApps::home_apps() {
@@ -221,6 +237,8 @@ std::vector<HomeApp> CompanionApps::home_apps() {
         {"Till", LV_SYMBOL_SHUFFLE, lv_color_hex(0xF7931A), [this] { till_show(d_->till); }, nullptr},
         {"Messages", LV_SYMBOL_ENVELOPE, lv_color_hex(0x0A84FF), [this] { dm_show(d_->msgs); },
          [this] { return d_->msgs.unread_total(); }},
+        {"Teams", "#", lv_color_hex(0xC2185B), [this] { teams_show(d_->teams); },
+         [this] { return d_->teams.unread_total(); }},
         {"Quest", LV_SYMBOL_HOME, lv_color_hex(0x8E44AD), [this] { quest_show(d_->quest); }, nullptr},
         {"Mesh", LV_SYMBOL_GPS, lv_color_hex(0x16A085), [this] { mesh_show(d_->mesh); },
          [this] { return d_->mesh.unread(); }},

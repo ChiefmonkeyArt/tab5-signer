@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <deque>
+#include <set>
 #include <thread>
 
 #include "t5/crypto.h"
@@ -164,6 +165,7 @@ struct Messenger::Impl {
     std::thread worker;
     std::atomic<bool> stop{false};
     std::deque<std::string> want_names;
+    std::set<std::string> asked;  // want_name: once per session
     std::condition_variable_any wcv;
 
     std::function<void()>* on_change = nullptr;
@@ -629,6 +631,7 @@ void Messenger::close() {
     d_->threads.clear();
     d_->seen.clear();
     d_->want_names.clear();
+    d_->asked.clear();
     secure_zero(d_->key.data(), 32);
 }
 
@@ -678,6 +681,16 @@ int Messenger::unread_total() const {
     int n = 0;
     for (auto& t : threads()) n += t.unread;
     return n;
+}
+
+void Messenger::want_name(const std::string& peer) {
+    {
+        std::lock_guard<std::recursive_mutex> l(d_->mu);
+        if (!d_->open || peer == d_->me_hex || !d_->asked.insert(peer).second) return;
+        auto n = d_->names.find(peer);
+        if (n != d_->names.end() && !n->second.empty()) return;
+    }
+    d_->want_name(peer);
 }
 
 std::string Messenger::name_of(const std::string& peer) const {
