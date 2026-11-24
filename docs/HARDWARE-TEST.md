@@ -56,6 +56,17 @@ Tab5 bought from: ______  Date: ______  Firmware version: ______  Screen IC (Set
 - [ ] Calls: a 0xchat video call is answered with voice; a call from someone you've never written to doesn't ring
 - [ ] Calls: with your TURN server and Hide my IP on, a call to a phone on mobile data connects; coturn's log shows the allocation
 
+## Torii Teams rooms
+
+- [ ] Home > Teams: type the team's domain; the confirm screen shows the team name, server and relays
+- [ ] Join this team; the rooms list says "Connected to ..."
+- [ ] In Torii Teams, add the Tab5 to a room by its code: the room shows up within about 20 seconds
+- [ ] Send a message and a reply from the Tab5; both show in Torii Teams with the quote
+- [ ] React from the Tab5 and from Torii Teams; chips update on both sides
+- [ ] Scan a room's Share room QR with the camera; accept in Torii Teams; the room appears
+- [ ] Lock and unlock: rooms and messages are still there; the home badge shows unread
+- [ ] Watch the serial log during a join: no stack overflow on the Teams worker (the worker runs MLS on a 64 KB stack; raise it in core/src/teams.cpp if it overflows)
+
 ## Battery and power
 
 - [ ] Runs unplugged; charges when plugged in
