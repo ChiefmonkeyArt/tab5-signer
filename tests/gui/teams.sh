@@ -70,6 +70,8 @@ cp "$ROOT/tests/gui/teams_alice.ts" "$CLI/src/zz-gui-alice.ts"
 (cd "$CLI" && exec node --experimental-websocket --import "$I/tsx/node_modules/tsx/dist/esm/index.mjs" \
   src/zz-gui-alice.ts ws://127.0.0.1:$PORT "$SERVER" "$WORK" >"$OUT/alice.log" 2>&1) &
 waitlog "$OUT/alice.log" "^GATE" 60 || fail "the team never added the Tab5"
+# The Tab5 says whose it is (Torii Teams ADR 0025): a hidden kind-1013 claim.
+waitlog "$OUT/alice.log" "FROM TAB kitsune-den 1013 .*torii-teams-device" 30 || fail "no device claim from the Tab5"
 sleep 6
 shot 05_rooms
 # 3. the room chat (Kitsune den is second: Torii gate had the latest message)

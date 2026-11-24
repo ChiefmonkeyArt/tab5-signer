@@ -90,8 +90,7 @@ int main(int argc, char** argv) {
     vs.user_sk = generate_seckey();
     vs.transport_sk = generate_seckey();
     signer.unlock(vs);
-    std::string me = to_hex(signer.user_pubkey());
-    std::printf("tab %s\n", me.c_str());
+    std::string owner = to_hex(signer.user_pubkey());
 
     // 1. Setup from the team's torii-node.json.
     TeamsConfig cfg;
@@ -104,6 +103,11 @@ int main(int argc, char** argv) {
     }
     auto teams = std::make_unique<Teams>(st, signer);
     CHECK(teams->open(err) && teams->status() == "Not set up" && teams->rooms().empty());
+    // The Tab5 has its own room key (ADR 0025), stable across restarts.
+    std::string me = teams->device_pubkey();
+    CHECK(me.size() == 64 && me != owner);
+    std::printf("owner %s\ntab %s\n", owner.c_str(), me.c_str());
+    std::fflush(stdout);
     CHECK(teams->set_config(cfg, err));
     teams->set_active(true);
     CHECK(poll_until([&] { return teams->status() == "Connected to Test team"; }));
@@ -117,7 +121,7 @@ int main(int argc, char** argv) {
         return by_text(ms, "hello Tab5 \xF0\x9F\xA6\x8A") && by_text(ms, "delete me");
     }));
     auto ms = teams->messages(g1);
-    CHECK(teams->unread_total() == 2 && teams->rooms()[0].members.size() == 2);
+    CHECK(teams->unread_total() == 2 && teams->rooms()[0].members.size() == 2);  // claims aren't messages
     CHECK(!ms.empty() && ms[0].kind == 0 && ms[0].from.empty());  // "The Tab5 joined this room"
     teams->mark_read(g1);
     CHECK(teams->unread_total() == 0);
@@ -125,6 +129,13 @@ int main(int argc, char** argv) {
     std::string hid = h ? h->id : "", alice = h ? h->from : "";
     CHECK(hid.size() == 64 && alice.size() == 64 && alice != me && !h->mine);
     if (!h) return 1;
+    // Alice's claim: she is someone's "Phone" (label cleaned, capped at 24);
+    // her claim for the Tab5's key is ignored.
+    {
+        std::string ownr = slurp(dir + "/owner"), o, l;
+        CHECK(teams->device_owner(alice, o, l) && o == ownr && l == "Phone of a very long nam");
+        CHECK(!teams->device_owner(me, o, l));
+    }
 
     // 3. Reply and react.
     CHECK(teams->send(g1, "replying", hid, err));
@@ -155,8 +166,12 @@ int main(int argc, char** argv) {
 
     // 5. Restart: everything comes back from sealed storage.
     teams.reset(new Teams(st, signer));
-    CHECK(teams->open(err));
+    CHECK(teams->open(err) && teams->device_pubkey() == me);
     teams->set_active(true);
+    {
+        std::string o, l;
+        CHECK(teams->device_owner(alice, o, l) && l.rfind("Phone", 0) == 0);  // kept, sealed
+    }
     ms = teams->messages(g1);
     CHECK(by_id(ms, rid) && by_id(ms, rid)->reply_to == hid && by_id(ms, hid)->edited);
     CHECK(teams->config().coordinator == cfg.coordinator && room_named(*teams, "Kitsune den") == g1);

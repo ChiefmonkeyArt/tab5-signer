@@ -13,10 +13,26 @@ team's own [Cordn](https://github.com/Cordn-msg/cordn-rs) server over Nostr rela
 
 The Tab5 now keeps one MLS key package on the server so a room admin can add it.
 
+## The Tab5's own key
+
+In rooms the Tab5 uses its own key, not your npub. It is derived from your nsec, so it comes back
+after a restore, but it is a different member from you. That way:
+
+- adding the Tab5 always adds the Tab5, not your browser;
+- its messages read "<your name>'s Tab5" in Torii Teams;
+- an admin can remove a lost Tab5 without removing you.
+
+After it joins a room (and when new people arrive) the Tab5 posts a hidden note signed by your
+main key that says "this key is my Tab5" (Torii Teams
+[ADR 0025](https://github.com/ChiefmonkeyArt/torii-teams/blob/main/docs/torii/adr-0025-device-members.md)).
+Torii Teams checks the signature, shows the owner's name and avatar, doesn't count the Tab5 as a
+seat and keeps it in project chats while you are on the project. The note never goes to relays.
+
 ## Get into a room
 
 - In Torii Teams, a room admin opens the room, chooses Add people and scans the Tab5's code
-  (Teams > Add this Tab5 from Teams). The room shows up a few seconds later.
+  (Teams > Add this Tab5 from Teams). That code is the Tab5's own npub. The room shows up a few
+  seconds later.
 - Or scan the room's QR code from Torii Teams (Share room) with Teams > Scan a room code. That
   sends a join request; the room appears once an admin accepts it.
 
@@ -34,8 +50,9 @@ To leave, ask an admin to remove the Tab5. "Forget this room" only deletes the l
 ## What the server and relays see
 
 The Cordn server passes sealed MLS messages along and stores key packages and welcomes. It can't
-read messages. Room traffic is sent with a fresh key each session; the device's own key is only
-used for its key package and welcomes. The relays see gift-wrapped events only.
+read messages. Room traffic is sent with a fresh key each session; the Tab5's room key is only
+used for its key package and welcomes. Your main key only signs the device note, which travels
+inside the encrypted room. The relays see gift-wrapped events only.
 
 ## Tests
 

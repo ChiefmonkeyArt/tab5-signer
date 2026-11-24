@@ -45,7 +45,7 @@ Status: works in the laptop simulator. Not yet tested on real Tab5 hardware.
   - `tools/clanker-gateway` is a small Node server for your own box: it lets only your npub in and passes requests to your AI server, so its API key never leaves home.
   - Settings are stored encrypted with a key from your nsec. The conversation stays in memory only and is gone when the device locks.
 - Voice calls with 0xchat and other Tab5s, from any one-to-one chat. Only people you've written to can ring it (or anyone, if you choose); a call with video is answered with voice. End to end encrypted (DTLS-SRTP), signalled by NIP-17 gift wraps, with echo cancelling. Add your own TURN server for calls across strict routers, and "Hide my IP" to send all audio through it. See [docs/CALLS.md](docs/CALLS.md).
-- Torii Teams rooms (Settings > Torii Teams, or the Teams app): type your team's domain once, then chat in the rooms a room admin adds this Tab5 to, or scan a room's code and ask to join. Rooms are end-to-end encrypted with MLS through the team's own Cordn server; replies, reactions, edits and deletes show as they do in Torii Teams, and pictures, files and polls open there. Rooms are stored sealed with a key from your nsec. See [docs/TEAMS.md](docs/TEAMS.md).
+- Torii Teams rooms (Settings > Torii Teams, or the Teams app): type your team's domain once, then chat in the rooms a room admin adds this Tab5 to, or scan a room's code and ask to join. Rooms are end-to-end encrypted with MLS through the team's own Cordn server; replies, reactions, edits and deletes show as they do in Torii Teams, and pictures, files and polls open there. The Tab5 joins with its own key and shows in Torii Teams as "<your name>'s Tab5". Rooms are stored sealed with a key from your nsec. See [docs/TEAMS.md](docs/TEAMS.md).
 - WireGuard VPN to your own server (Settings > WireGuard VPN): make the key on the Tab5 or scan a config QR; split or full tunnel, with an option to block traffic if the tunnel drops. Settings are sealed with a key from your nsec. See [docs/WIREGUARD.md](docs/WIREGUARD.md).
 - Optional hardening: flash encryption, Secure Boot v2, NVS encryption and an eFuse HMAC key. Off by default because it burns eFuses for good; see [docs/HARDENING.md](docs/HARDENING.md).
 
@@ -119,7 +119,7 @@ tests/fips/run.sh; tests/fips/dm.sh; tests/gui/fips.sh   # FIPS mesh: needs a FI
 tests/gui/vpn.sh                                  # WireGuard screens and sealed settings (the tunnel itself runs on the Tab5)
 tests/gui/call.sh                                 # voice calls with a 0xchat-style peer: out, stranger, video offer, relay-only TURN
 tests/cordn/run.sh                                # Torii Teams rooms: Cordn coordinator and MLS with a Cordn (ts-mls) member
-tests/teams/run.sh                                # Teams service: setup lookup, joins, replies, reactions, edits, removal, restart
+tests/teams/run.sh                                # Teams service: setup lookup, joins, replies, reactions, edits, removal, restart, device claim
 tests/gui/teams.sh                                # Teams screens with a two-person team: rooms, reply, react, room info, scan to join
 ```
 

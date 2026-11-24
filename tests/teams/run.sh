@@ -30,7 +30,8 @@ sleep 0.5
 T=$!
 for i in $(seq 100); do grep -q "^tab " "$D/tab.log" && break; sleep 0.1; done
 TAB=$(grep -o "^tab [0-9a-f]*" "$D/tab.log" | cut -d' ' -f2)
-(cd "$I/cordn" && node --import "$I/tsx/node_modules/tsx/dist/esm/index.mjs" packages/cli/src/zz-teams-alice.ts ws://127.0.0.1:$PORT "$SERVER" "$TAB" "$D") >"$D/alice.log" 2>&1 &
+OWNER=$(grep -o "^owner [0-9a-f]*" "$D/tab.log" | cut -d' ' -f2)
+(cd "$I/cordn" && node --import "$I/tsx/node_modules/tsx/dist/esm/index.mjs" packages/cli/src/zz-teams-alice.ts ws://127.0.0.1:$PORT "$SERVER" "$TAB" "$D" "$OWNER") >"$D/alice.log" 2>&1 &
 A=$!
 wait $T && ok=1 || ok=0
 wait $A && ok_a=1 || ok_a=0

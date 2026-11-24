@@ -96,6 +96,12 @@ class Teams {
     // A room is on screen: sync every few seconds instead of every 20.
     void set_active(bool on);
 
+    // The Tab5's own key in rooms (hex), not the owner's npub; empty until
+    // opened. Torii Teams shows it as "<owner>'s Tab5" (ADR 0025).
+    std::string device_pubkey() const;
+    // Another member that is someone's device: its owner (hex) and label.
+    bool device_owner(const std::string& hex, std::string& owner, std::string& label) const;
+
     // Contact names (from Messages); hex when unset.
     std::function<std::string(const std::string& hex)> name_of;
     // Called from the worker whenever rooms or messages change.
