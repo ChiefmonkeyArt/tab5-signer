@@ -9,6 +9,7 @@
 #include <esp_timer.h>
 #include <esp_video_device.h>
 #include <esp_video_init.h>
+#include <esp_video_isp_ioctl.h>
 #include <fcntl.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -43,6 +44,47 @@ static lv_obj_t* frame_box = nullptr;
 static uint16_t* preview = nullptr;  // RGB565, kPrevW x kPrevH, shown on the canvas
 static std::function<void(const std::string&)> on_code_cb;
 
+static bool set_isp_ctrl(int isp, uint32_t id, void* data, size_t size) {
+    v4l2_ext_control c = {};
+    c.id = id;
+    c.size = size;
+    c.p_u8 = static_cast<uint8_t*>(data);
+    v4l2_ext_controls cs = {};
+    cs.ctrl_class = V4L2_CTRL_CLASS_USER;
+    cs.count = 1;
+    cs.controls = &c;
+    return ioctl(isp, VIDIOC_S_EXT_CTRLS, &cs) == 0;
+}
+
+// The vendored camera stack has no tuning file for the SC202CS, so its
+// adaptive denoise and sharpen steps run untuned and leave the picture soft.
+// Fixed settings from Espressif's SC202CS tuning (lowest gain step) instead:
+// light denoise, real sharpening. Dense QR codes need crisp module edges.
+static void tune_isp() {
+    int isp = open(ESP_VIDEO_ISP1_DEVICE_NAME, O_RDWR);
+    if (isp < 0) {
+        ESP_LOGW(TAG, "no ISP device to tune");
+        return;
+    }
+    esp_video_isp_bf_t bf = {};
+    bf.enable = true;
+    bf.level = 3;
+    const uint8_t bfm[9] = {2, 4, 2, 4, 5, 4, 2, 4, 2};
+    for (int i = 0; i < 9; i++) bf.matrix[i / 3][i % 3] = bfm[i];
+    esp_video_isp_sharpen_t sh = {};
+    sh.enable = true;
+    sh.h_thresh = 16;
+    sh.l_thresh = 5;
+    sh.h_coeff = 1.625f;
+    sh.m_coeff = 1.525f;
+    const uint8_t shm[9] = {1, 2, 1, 2, 1, 2, 1, 2, 1};
+    for (int i = 0; i < 9; i++) sh.matrix[i / 3][i % 3] = shm[i];
+    bool ok_bf = set_isp_ctrl(isp, V4L2_CID_USER_ESP_ISP_BF, &bf, sizeof bf);
+    bool ok_sh = set_isp_ctrl(isp, V4L2_CID_USER_ESP_ISP_SHARPEN, &sh, sizeof sh);
+    ESP_LOGI(TAG, "ISP tuned: denoise %s, sharpen %s", ok_bf ? "light" : "FAILED", ok_sh ? "on" : "FAILED");
+    close(isp);
+}
+
 static bool open_camera() {
     if (fd >= 0) return true;
     static esp_video_init_csi_config_t csi = {};
@@ -51,8 +93,15 @@ static bool open_camera() {
     csi.sccb_config.freq = 400000;
     csi.reset_pin = -1;
     csi.pwdn_pin = -1;
+    // Only auto white balance and exposure: the adaptive denoise/sharpen
+    // algorithms have no SC202CS tuning and would undo tune_isp().
+    static const char* ipa_names[] = {"awb.gray", "agc.threshold"};
+    static esp_video_init_isp_config_t isp_cfg = {};
+    isp_cfg.ipa_nums = 2;
+    isp_cfg.ipa_names = ipa_names;
     esp_video_init_config_t cfg = {};
     cfg.csi = &csi;
+    cfg.isp = &isp_cfg;
     bsp_cam_osc_init();
     if (esp_video_init(&cfg) != ESP_OK) {
         ESP_LOGE(TAG, "no camera found");
@@ -87,6 +136,7 @@ static bool open_camera() {
         int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         if (ioctl(f, VIDIOC_STREAMON, &type) != 0) goto fail;
     }
+    tune_isp();
     ESP_LOGI(TAG, "camera %lux%lu", (unsigned long)cam_w, (unsigned long)cam_h);
     fd = f;
     return true;
