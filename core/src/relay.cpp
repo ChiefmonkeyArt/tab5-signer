@@ -17,6 +17,9 @@ struct RelayPool::Conn {
     std::mutex mu;
     std::deque<std::string> outbox;
     std::string last_error;
+    // NIP-42 state for the current connection only.
+    bool auth_sent = false;
+    std::string auth_id;
 };
 
 RelayPool::RelayPool() { seen_.resize(512); }
@@ -151,6 +154,18 @@ void RelayPool::dispatch(Conn& c, const std::string& msg) {
         const cJSON* ok = cJSON_GetArrayItem(j.get(), 2);
         const cJSON* m = cJSON_GetArrayItem(j.get(), 3);
         std::string msg = cJSON_IsString(m) ? m->valuestring : "";
+        bool is_auth = false;
+        if (cJSON_IsString(id)) {
+            std::lock_guard<std::mutex> l(c.mu);
+            is_auth = !c.auth_id.empty() && c.auth_id == id->valuestring;
+        }
+        if (is_auth) {
+            if (cJSON_IsFalse(ok))
+                T5LOG("relay", "%s refused login (%s); using it without login", c.url.c_str(), msg.c_str());
+            else
+                T5LOG("relay", "%s: logged in", c.url.c_str());
+            return;
+        }
         if (cJSON_IsFalse(ok)) T5LOG("relay", "%s rejected event: %s", c.url.c_str(), msg.c_str());
         if (on_ok_ && cJSON_IsString(id)) on_ok_(c.url, id->valuestring, cJSON_IsTrue(ok), msg);
     } else if (type == "EOSE") {
@@ -159,10 +174,19 @@ void RelayPool::dispatch(Conn& c, const std::string& msg) {
     } else if (type == "AUTH") {
         const cJSON* ch = cJSON_GetArrayItem(j.get(), 1);
         Event a;
+        {
+            // Log in once per connection. Answering every challenge (and
+            // resubscribing each time) loops forever on relays that refuse
+            // the login and then challenge again.
+            std::lock_guard<std::mutex> l(c.mu);
+            if (c.auth_sent) return;
+            c.auth_sent = true;
+        }
         if (!on_auth_ || !cJSON_IsString(ch) || !on_auth_(c.url, ch->valuestring, a)) return;
         // Authenticate, then ask again for anything the relay refused before.
         std::lock_guard<std::mutex> l(mu_);
         std::lock_guard<std::mutex> l2(c.mu);
+        c.auth_id = a.id;
         c.outbox.push_front("[\"AUTH\"," + a.to_json() + "]");
         for (auto& s : subs_) c.outbox.push_back(req_msg(s.first, s.second));
     }
@@ -188,6 +212,8 @@ void RelayPool::run(std::shared_ptr<Conn> c) {
         {
             std::lock_guard<std::mutex> l(c->mu);
             c->last_error.clear();
+            c->auth_sent = false;
+            c->auth_id.clear();
             // Replay subscriptions first; drop stale REQ/CLOSE from the outbox.
             std::deque<std::string> keep;
             for (auto& m : c->outbox)
