@@ -10,9 +10,11 @@
 #include <thread>
 
 #include "t5/cordn.h"
+#include "t5/cvm.h"
 #include "t5/crypto.h"
 #include "t5/dm.h"
 #include "t5/json.h"
+#include "t5/keys.h"
 #include "t5/mls.h"
 #include "t5/net.h"
 #include "t5/nip19.h"
@@ -31,6 +33,10 @@ const size_t kKeepReactions = 600;
 
 // Torii Teams kinds (src/lib/chat/kinds.ts).
 enum { kText = 9, kReply = 1111, kReaction = 7, kEdit = 1010, kDelete = 5, kPoll = 1068 };
+// Torii Teams ADR 0025: a device's claim (hidden room message) and the owner
+// note inside it.
+enum { kDeviceClaim = 1013, kDeviceNote = 27532 };
+const char* const kDeviceTag = "torii-teams-device";
 
 std::string trim(std::string s) {
     while (!s.empty() && (s.back() == ' ' || s.back() == '\n' || s.back() == '/')) s.pop_back();
@@ -105,9 +111,13 @@ struct Teams::Impl {
     TeamsConfig cfg;
     std::map<std::string, RoomState> rooms;
     std::string status = "Not set up";
-    std::string me;
+    std::string me;  // the Tab5's own device key (hex), not the owner's npub
+    // Device members (Torii Teams ADR 0025): device hex -> {owner hex, label}.
+    std::map<std::string, std::pair<std::string, std::string>> devices;
+    std::set<std::string> claim_due;  // rooms that should hear our claim
 
     std::mutex op;  // MLS member + coordinator
+    nip59::Identity dev;  // signs as the device key (coordinator wraps)
     std::unique_ptr<mls::Member> member{new mls::Member()};
     cordn::Coordinator co;
     bool co_ready = false;
@@ -318,8 +328,80 @@ struct Teams::Impl {
 
     std::string who(const std::string& hex) {
         if (hex == me) return "You";
+        auto d = devices.find(hex);
+        if (d != devices.end()) return who(d->second.first) + "'s " + d->second.second;
         if (name_of && *name_of) return (*name_of)(hex);
         return npub_short(hex);
+    }
+
+    // ---- device claims (ADR 0025)
+    // The owner note: kind 27532, signed by the main key, naming this device.
+    // Sent only inside rooms, as a hidden kind-1013 message.
+    bool claim_event(Event& out) {
+        Event note;
+        note.kind = kDeviceNote;
+        note.created_at = platform_unix_time();
+        note.tags = {{"t", kDeviceTag}, {"p", me}, {"label", "Tab5"}};
+        if (!nip59::from_signer(signer).sign(note)) return false;
+        out = mls::make_envelope(me, note.to_json(), kDeviceClaim, {}, platform_unix_time());
+        return true;
+    }
+    // Someone's claim in a room: the owner must have signed for the sender.
+    // Caller holds mu.
+    void take_claim(const Event& e, const std::string& from) {
+        Event note;
+        if (e.content.size() > 4096 || !Event::from_json(e.content, note)) return;
+        if (note.kind != kDeviceNote || note.pubkey == from || note.pubkey.size() != 64) return;
+        if (tag1(note, "t") != kDeviceTag || tag1(note, "p") != from || !note.verify()) return;
+        std::string label;
+        for (char c : tag1(note, "label"))
+            if (uint8_t(c) >= 0x20 && c != 0x7f) label += c;
+        if (label.size() > 24) label.resize(24);
+        while (!label.empty() && (uint8_t(label.back()) & 0xC0) == 0x80) label.pop_back();
+        if (label.empty()) label = "Tab5";
+        auto& d = devices[from];
+        if (d.first == note.pubkey && d.second == label) return;
+        d = {note.pubkey, label};
+        save_devices();
+    }
+    void save_devices() {
+        Json o(cJSON_CreateObject());
+        for (auto& kv : devices) {
+            cJSON* a = cJSON_AddArrayToObject(o.get(), kv.first.c_str());
+            cJSON_AddItemToArray(a, cJSON_CreateString(kv.second.first.c_str()));
+            cJSON_AddItemToArray(a, cJSON_CreateString(kv.second.second.c_str()));
+        }
+        seal_put_str("tm.devs", json_print(o.get()));
+    }
+    void load_devices() {
+        devices.clear();
+        std::string s;
+        if (!seal_get_str("tm.devs", s)) return;
+        Json o = json_parse(s);
+        if (!o.get() || !cJSON_IsObject(o.get())) return;
+        for (cJSON* it = o.get()->child; it; it = it->next) {
+            std::vector<std::string> v = str_list(it);
+            if (it->string && v.size() == 2) devices[it->string] = {v[0], v[1]};
+        }
+    }
+    // Posts our claim to rooms that need it. Holds op.
+    void send_claims() {
+        std::vector<std::string> due;
+        {
+            std::lock_guard<std::mutex> l(mu);
+            for (auto& g : claim_due)
+                if (!rooms[g].removed) due.push_back(g);
+        }
+        for (auto& g : due) {
+            Event ev;
+            std::string err;
+            if (!claim_event(ev) || !post(g, ev, err)) {
+                T5LOG("teams", "claim not sent: %s", err.c_str());
+                continue;
+            }
+            std::lock_guard<std::mutex> l(mu);
+            claim_due.erase(g);
+        }
     }
     static std::string npub_short(const std::string& hex) {
         Key32 k;
@@ -347,6 +429,10 @@ struct Teams::Impl {
 
     // An opened room message from someone (not us). Caller holds mu.
     void apply(RoomState& r, const Event& e, const std::string& from) {
+        if (e.kind == kDeviceClaim) {
+            take_claim(e, from);
+            return;
+        }
         if (e.kind == kText || e.kind == kReply || e.kind == kPoll) {
             if (find(r, e.id)) return;
             TeamMessage m;
@@ -409,7 +495,7 @@ struct Teams::Impl {
             err = "Not set up";
             return false;
         }
-        if (!co.configure(c.coordinator, c.relays, nip59::from_signer(signer), err)) return false;
+        if (!co.configure(c.coordinator, c.relays, dev, err)) return false;
         for (int i = 0; i < 100 && !co.connected() && !stop; i++) platform_sleep_ms(100);
         if (!co.connected()) {
             err = "Can't reach the team's relay";
@@ -462,6 +548,7 @@ struct Teams::Impl {
             r.removed = false;
             r.cursor = std::max(r.cursor, w.after);
             system_line(r, "The Tab5 joined this room", w.at ? w.at : platform_unix_time());
+            claim_due.insert(gid);
             save_room(r);
             save_index();
         }
@@ -509,8 +596,10 @@ struct Teams::Impl {
                 system_line(r, "The Tab5 was removed from this room", gm.at);
             } else if (in.type == mls::Incoming::Commit) {
                 for (auto& m : r.members)
-                    if (std::find(before.begin(), before.end(), m) == before.end() && m != me)
+                    if (std::find(before.begin(), before.end(), m) == before.end() && m != me) {
                         system_line(r, who(m) + " joined", gm.at);
+                        claim_due.insert(gm.gid);  // newcomers learn whose Tab5 this is
+                    }
                 for (auto& m : before)
                     if (std::find(r.members.begin(), r.members.end(), m) == r.members.end())
                         system_line(r, who(m) + " left", gm.at);
@@ -558,6 +647,7 @@ struct Teams::Impl {
                     std::string e3;
                     fetch(e3);
                     if (!e3.empty()) T5LOG("teams", "fetch: %s", e3.c_str());
+                    send_claims();
                     if (err.empty()) err = !e2.empty() ? e2 : e3;
                     std::string name;
                     {
@@ -660,6 +750,20 @@ bool Teams::set_config(const TeamsConfig& c, std::string& err) {
     return was_open ? open(err) : true;
 }
 
+std::string Teams::device_pubkey() const {
+    std::lock_guard<std::mutex> l(d_->mu);
+    return d_->me;
+}
+
+bool Teams::device_owner(const std::string& hex, std::string& owner, std::string& label) const {
+    std::lock_guard<std::mutex> l(d_->mu);
+    auto it = d_->devices.find(hex);
+    if (it == d_->devices.end()) return false;
+    owner = it->second.first;
+    label = it->second.second;
+    return true;
+}
+
 bool Teams::open(std::string& err) {
     if (d_->opened) return true;
     if (!d_->signer.unlocked()) {
@@ -670,7 +774,25 @@ bool Teams::open(std::string& err) {
         err = "This build has no MLS";
         return false;
     }
-    d_->me = to_hex(d_->signer.user_pubkey());
+    // The Tab5's own key for rooms (ADR 0025): derived from the nsec, so it
+    // survives a restore, but not the owner's npub, so rooms can tell them
+    // apart and remove a lost Tab5 alone.
+    {
+        Key32 k;
+        if (!d_->signer.local_key("t5-teams-device-v1", k)) {
+            err = "Unlock first";
+            return false;
+        }
+        Key32 pub;
+        for (int i = 0; i < 8 && !xonly_pubkey(k, pub); i++) k = sha256(k.data(), k.size());
+        Secret32 sk;
+        sk.k = k;
+        secure_zero(k.data(), k.size());
+        d_->dev = cvm::key_identity(sk);
+        std::lock_guard<std::mutex> l(d_->mu);
+        d_->me = to_hex(d_->dev.pub);
+        d_->load_devices();
+    }
     {
         std::string s;
         TeamsConfig c;
@@ -689,10 +811,11 @@ bool Teams::open(std::string& err) {
             return false;
         }
         if (!loaded) d_->save_member();
-        // Rooms: the stored list, plus any room MLS knows.
+        // Rooms: the stored list, plus any room MLS knows. A new MLS member
+        // (first run, or the key changed) is in none of the old rooms.
         std::string idx;
         std::vector<std::string> gids;
-        if (d_->seal_get_str("tm.rooms", idx)) gids = Impl::str_list(json_parse(idx).get());
+        if (loaded && d_->seal_get_str("tm.rooms", idx)) gids = Impl::str_list(json_parse(idx).get());
         for (auto& g : d_->member->rooms())
             if (std::find(gids.begin(), gids.end(), g) == gids.end()) gids.push_back(g);
         std::lock_guard<std::mutex> l2(d_->mu);
@@ -701,6 +824,7 @@ bool Teams::open(std::string& err) {
             RoomState r;
             if (!d_->load_room(g, r)) r.gid = g;
             d_->rooms[g] = r;
+            d_->claim_due.insert(g);  // once per start, in case a client missed it
         }
     }
     {

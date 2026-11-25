@@ -61,6 +61,8 @@ Tab5 bought from: ______  Date: ______  Firmware version: ______  Screen IC (Set
 - [ ] Home > Teams: type the team's domain; the confirm screen shows the team name, server and relays
 - [ ] Join this team; the rooms list says "Connected to ..."
 - [ ] In Torii Teams, add the Tab5 to a room by its code: the room shows up within about 20 seconds
+- [ ] Teams > Add this Tab5 shows a different npub from Settings > your key (the Tab5's own room key)
+- [ ] In Torii Teams (torii.30 or later) the Tab5's messages read "<your name>'s Tab5" with your avatar; room info shows a "Tab5 · device" pill
 - [ ] Send a message and a reply from the Tab5; both show in Torii Teams with the quote
 - [ ] React from the Tab5 and from Torii Teams; chips update on both sides
 - [ ] Scan a room's Share room QR with the camera; accept in Torii Teams; the room appears

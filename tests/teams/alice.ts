@@ -2,8 +2,11 @@
 // (cordnClient, transportEncryption "required", ts-mls) and the message kinds
 // Torii Teams writes. She adds the Tab5 to a room, chats, edits, reacts,
 // deletes, removes it, then lets it join a second room from a room link.
-// Copied into Cordn's packages/cli/src by run.sh. Args: RELAY SERVER_HEX TAB_HEX DIR
+// It also checks the Tab5's device claim (Torii Teams ADR 0025) and sends one
+// of her own, as if she were someone's device.
+// Copied into Cordn's packages/cli/src by run.sh. Args: RELAY SERVER_HEX TAB_HEX DIR OWNER_HEX
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from "nostr-tools/pure";
 import { cordnClient } from "./coordinatorClient.ts";
 import { decodeKeyPackage, encodeGroupRef } from "@cordn/core";
 import { createMemberArtifacts, createPrivateKeyHex, deriveStablePubkey } from "./utils/mlsIdentity.ts";
@@ -13,7 +16,7 @@ import { encodeWelcomeBase64 } from "./utils/mlsEncoding.ts";
 import { createUnsignedCordnMessageEvent, finalizeCordnMessageEvent, decodeCordnMessageEvent } from "./messageEnvelope.ts";
 import { decodeBase64, encodeBase64 } from "./utils/mlsBase.ts";
 
-const [relay, server, tab, dir] = process.argv.slice(2);
+const [relay, server, tab, dir, owner] = process.argv.slice(2);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function check(c: boolean, what: string) { if (!c) { console.error("FAIL:", what); process.exit(1); } console.log("ok -", what); }
 async function waitFile(f: string) { for (let i = 0; i < 600 && !existsSync(`${dir}/${f}`); i++) await sleep(200); check(existsSync(`${dir}/${f}`), `Tab5 signalled ${f}`); }
@@ -79,6 +82,19 @@ const r1 = new Room("torii-room-1");
 await r1.create("Kitsune den");
 await r1.add(taken);
 check(listGroupMembers(r1.state).length === 2, "added the Tab5 to Kitsune den");
+// The Tab5 says whose it is: a kind-1013 room message holding a kind-27532
+// note signed by its owner's main key, naming the Tab5's own key.
+const cl = (await r1.until((e) => e.some((x) => x.kind === 1013), "Tab5 device claim arrived")).find((x) => x.kind === 1013);
+const note = JSON.parse(cl.content);
+check(cl.pubkey === tab && tab !== owner, "the Tab5 speaks with its own key, not its owner's npub");
+check(note.kind === 27532 && note.pubkey === owner && verifyEvent(note), "claim note is signed by the owner's main key");
+check(tag(note, "t") === "torii-teams-device" && tag(note, "p") === tab && tag(note, "label") === "Tab5", "claim note names this Tab5");
+// Alice's own claims: one for someone else (ignored), then a real one.
+const osk = generateSecretKey(), opk = getPublicKey(osk);
+const claim = (p: string, label: string) => JSON.stringify(finalizeEvent({ kind: 27532, created_at: Math.floor(Date.now() / 1000), tags: [["t", "torii-teams-device"], ["p", p], ["label", label]], content: "" }, osk));
+await r1.send(claim(tab, "Stolen"), 1013);
+await r1.send(claim(me, "Phone\u0007 of a very long name indeed"), 1013);
+writeFileSync(`${dir}/owner`, opk);
 const hello = await r1.send("hello Tab5 \u{1F98A}");
 const del = await r1.send("delete me");
 

@@ -88,7 +88,11 @@ static std::string one_line(std::string s, size_t max) {
 }
 
 static std::string who(const std::string& hex) {
-    if (services()->signer && hex == to_hex(services()->signer->user_pubkey())) return "You";
+    if (T && hex == T->device_pubkey()) return "You";
+    // Your own messages from Torii Teams on a computer or phone.
+    if (services()->signer && hex == to_hex(services()->signer->user_pubkey())) return "You (Teams)";
+    std::string owner, label;
+    if (T && T->device_owner(hex, owner, label)) return who(owner) + "'s " + label;
     if (T && T->name_of) return T->name_of(hex);
     return hex.substr(0, 8);
 }
@@ -228,13 +232,20 @@ static void show_my_code() {
     header(s, "Add this Tab5", [] { show_list(); });
     lv_obj_t* c = content(s);
     lv_obj_set_flex_align(c, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    std::string npub = npub_encode(services()->signer->user_pubkey());
+    // The Tab5's own room key, not your npub (Torii Teams ADR 0025).
+    Key32 dk;
+    std::string npub = T && from_hex32(T->device_pubkey(), dk) ? npub_encode(dk) : "";
+    if (npub.empty()) {
+        wrap_label(c, "Teams is still starting. Try again in a moment.", &t5_font_28, TEXT);
+        show_screen(s);
+        return;
+    }
     qr(c, npub, 520);
     lv_obj_t* l = wrap_label(c, npub, &t5_font_24, MUTED);
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     wrap_label(c,
-               "In Torii Teams, open a room, choose Add people and scan or paste this code. The room shows up "
-               "here a few seconds later.",
+               "In Torii Teams, open a room, choose Add people and scan or paste this code. It is this Tab5's "
+               "own key, so the room shows it as your Tab5. The room shows up here a few seconds later.",
                &t5_font_28, TEXT);
     show_screen(s);
 }
@@ -352,7 +363,7 @@ static void show_room_info(const std::string gid) {
     label(c, std::to_string(room.members.size()) + " members", &t5_font_24, MUTED);
     lv_obj_t* m = card(c);
     lv_obj_set_style_pad_row(m, 12, 0);
-    std::string me = to_hex(services()->signer->user_pubkey());
+    std::string me = T ? T->device_pubkey() : "";
     for (auto& p : room.members) {
         lv_obj_t* row = plain(m);
         lv_obj_t* n = label(row, one_line(p == me ? "This Tab5" : who(p), 30), &t5_font_28, TEXT);
@@ -457,7 +468,7 @@ static void bubble(lv_obj_t* list, lv_obj_t* scr, const TeamMessage& m, const st
         lv_obj_set_style_pad_column(rr, 8, 0);
         lv_obj_set_flex_flow(rr, LV_FLEX_FLOW_ROW);
         lv_obj_remove_flag(rr, LV_OBJ_FLAG_SCROLLABLE);
-        std::string me = to_hex(services()->signer->user_pubkey());
+        std::string me = T ? T->device_pubkey() : "";
         for (auto& kv : m.reactions) {
             bool mine = std::find(kv.second.begin(), kv.second.end(), me) != kv.second.end();
             lv_obj_t* chip = lv_obj_create(rr);
