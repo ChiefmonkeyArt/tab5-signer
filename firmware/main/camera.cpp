@@ -38,6 +38,8 @@ static uint8_t* bufs[kBufs];
 static std::atomic<bool> running{false};
 static std::atomic<bool> task_alive{false};
 static lv_obj_t* canvas = nullptr;
+static lv_obj_t* hint = nullptr;   // live feedback under the preview
+static lv_obj_t* frame_box = nullptr;
 static uint16_t* preview = nullptr;  // RGB565, kPrevW x kPrevH, shown on the canvas
 static std::function<void(const std::string&)> on_code_cb;
 
@@ -142,13 +144,29 @@ static void scan_task(void*) {
                 seen = seen2;
                 rgb565_to_gray(px, int(cam_w), int(cam_h), 1, gray, swap == 1);
             }
+            // Live feedback, so the person holding the code knows what to do.
+            int rough = rgb565_roughness(px, int(cam_w), int(cam_h), swap == 1);
+            const char* msg = seen > 0   ? "QR code seen - hold still"
+                              : rough < 4 ? "Blurry - move the code further away"
+                                          : "Looking for a QR code";
+            static const char* last_msg = nullptr;
+            if (msg != last_msg && bsp_display_lock(50)) {
+                if (running && hint && lv_obj_is_valid(hint)) {
+                    lv_label_set_text(hint, msg);
+                    if (frame_box && lv_obj_is_valid(frame_box))
+                        lv_obj_set_style_border_color(frame_box,
+                                                      seen > 0 ? lv_color_hex(0x2ecc71) : lv_color_white(), 0);
+                }
+                bsp_display_unlock();
+                last_msg = msg;
+            }
             uint32_t now = uint32_t(esp_timer_get_time() / 1000);
             if (now - last_log > 2000) {
                 last_log = now;
                 uint32_t sum = 0;
                 for (uint32_t i = 0; i < cam_w * cam_h; i += 97) sum += gray[i];
-                ESP_LOGI(TAG, "frame %d: brightness %lu/255, QR shapes seen %d", frame,
-                         (unsigned long)(sum / ((cam_w * cam_h + 96) / 97)), seen);
+                ESP_LOGI(TAG, "frame %d: brightness %lu/255, sharpness %d, QR shapes seen %d", frame,
+                         (unsigned long)(sum / ((cam_w * cam_h + 96) / 97)), rough, seen);
             }
             if (now - last_pic > 10000) {
                 // Small text picture of what the reader sees (unrotated sensor view).
@@ -228,7 +246,19 @@ void camera_scan_start(lv_obj_t* parent, std::function<void(const std::string&)>
     lv_obj_set_style_border_color(frame, lv_color_white(), 0);
     lv_obj_set_style_border_width(frame, 4, 0);
     lv_obj_set_style_radius(frame, 24, 0);
+    frame_box = frame;
+    hint = lv_label_create(parent);
+    lv_label_set_text(hint, "Starting camera...");
+    lv_obj_set_style_text_color(hint, lv_color_white(), 0);
+    lv_obj_set_style_text_font(hint, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_bg_color(hint, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(hint, LV_OPA_60, 0);
+    lv_obj_set_style_pad_all(hint, 10, 0);
+    lv_obj_set_style_radius(hint, 12, 0);
+    lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -24);
     if (!preview || !open_camera()) {
+        lv_obj_delete(hint);
+        hint = nullptr;
         lv_obj_t* l = lv_label_create(parent);
         lv_label_set_text(l, "Camera not available");
         lv_obj_set_style_text_color(l, lv_color_white(), 0);
@@ -245,6 +275,8 @@ void camera_scan_stop() {
     // Called with the display lock held; the task only waits 50 ms for it.
     for (int i = 0; i < 40 && task_alive; i++) vTaskDelay(pdMS_TO_TICKS(10));
     canvas = nullptr;
+    hint = nullptr;
+    frame_box = nullptr;
 }
 
 }  // namespace t5
