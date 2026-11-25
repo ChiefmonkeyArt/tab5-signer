@@ -12,16 +12,20 @@
 #include <esp_video_isp_ioctl.h>
 #include <fcntl.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <freertos/task.h>
 #include <linux/videodev2.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
+#include "audio.h"
 #include "t5/qr.h"
 
 namespace t5 {
@@ -146,88 +150,152 @@ fail:
     return false;
 }
 
+// ---------------------------------------------------------------- decoding
+// The preview and the decoder run apart. A full-size decode takes most of a
+// second, and when both shared one loop the preview stalled at about 1 fps.
+// Now the preview task shows every frame and hands one to the decoder only
+// when it is idle; the decoder runs on the other core at low priority.
+static uint8_t* dec_rgb = nullptr;  // copy of one camera frame for the decoder
+static SemaphoreHandle_t dec_ready = nullptr;
+static std::atomic<bool> dec_busy{false};
+static std::atomic<bool> dec_alive{false};
+static std::atomic<bool> dec_found{false};
+static std::string dec_result;  // written once, before dec_found is set
+static std::atomic<bool> dec_inverted{false};
+static std::atomic<int> dec_swap{-1};  // RGB565 byte order: -1 not yet measured
+
+static void decode_task(void*) {
+    QrReader reader;
+    uint8_t* gray = static_cast<uint8_t*>(heap_caps_malloc(size_t(cam_w) * cam_h, MALLOC_CAP_SPIRAM));
+    const uint16_t* px = reinterpret_cast<const uint16_t*>(dec_rgb);
+    bool invert = false;  // alternate decodes: dark-theme sites show light-on-dark codes
+    const char* last_msg = nullptr;  // per scan, so the hint updates every time
+    uint32_t last_log = 0;
+    int decodes = 0;
+    while (running && gray) {
+        if (xSemaphoreTake(dec_ready, pdMS_TO_TICKS(50)) != pdTRUE) continue;
+        if (!running) break;
+        bool swap = dec_swap.load() == 1;
+        invert = !invert;
+        auto to_gray = [&](int step) {
+            rgb565_to_gray(px, int(cam_w), int(cam_h), step, gray, swap);
+            if (invert)
+                for (size_t i = 0, n = size_t(cam_w / step) * (cam_h / step); i < n; i++) gray[i] = 255 - gray[i];
+        };
+        std::string found;
+        // Full resolution first: phone-screen codes held a little way off are small.
+        to_gray(1);
+        int seen = 0;
+        for (auto& r : reader.decode(gray, int(cam_w), int(cam_h), &seen))
+            if (!r.empty()) {
+                found = r;
+                break;
+            }
+        if (found.empty() && seen == 0) {
+            // Half size is sharper for codes held close to a fixed-focus lens.
+            to_gray(2);
+            int seen2 = 0;
+            for (auto& r : reader.decode(gray, int(cam_w / 2), int(cam_h / 2), &seen2))
+                if (!r.empty()) {
+                    found = r;
+                    break;
+                }
+            seen = seen2;
+        }
+        decodes++;
+        if (!found.empty()) {
+            dec_result = found;
+            dec_inverted = invert;
+            dec_found = true;
+            break;
+        }
+        // Live feedback, so the person holding the code knows what to do.
+        int rough = rgb565_roughness(px, int(cam_w), int(cam_h), swap);
+        const char* msg = seen > 0   ? "QR code seen - hold still"
+                          : rough < 4 ? "Blurry - move the code further away"
+                                      : "Looking for a QR code";
+        if (msg != last_msg && bsp_display_lock(50)) {
+            if (running && hint && lv_obj_is_valid(hint)) {
+                lv_label_set_text(hint, msg);
+                if (frame_box && lv_obj_is_valid(frame_box))
+                    lv_obj_set_style_border_color(frame_box, seen > 0 ? lv_color_hex(0x2ecc71) : lv_color_white(), 0);
+            }
+            bsp_display_unlock();
+            last_msg = msg;
+        }
+        uint32_t now = uint32_t(esp_timer_get_time() / 1000);
+        if (now - last_log > 10000) {
+            last_log = now;
+            ESP_LOGI(TAG, "decode %d: sharpness %d, QR shapes seen %d", decodes, rough, seen);
+        }
+        dec_busy = false;
+        vTaskDelay(pdMS_TO_TICKS(10));  // let the idle task and Wi-Fi breathe
+    }
+    if (gray) heap_caps_free(gray);
+    dec_busy = false;
+    dec_alive = false;
+    vTaskDeleteWithCaps(nullptr);
+}
+
+// A short two-note chime when a code is read.
+static void play_ping() {
+    static std::vector<int16_t> ping;
+    if (ping.empty()) {
+        const int rate = 16000;
+        const float notes[2] = {1318.5f, 1760.0f};  // E6 then A6
+        const int lens[2] = {rate * 70 / 1000, rate * 180 / 1000};
+        for (int k = 0; k < 2; k++)
+            for (int i = 0; i < lens[k]; i++) {
+                float t = float(i) / rate;
+                float env = std::min(1.0f, t / 0.003f) * std::exp(-t / (k ? 0.06f : 0.03f));
+                float v = std::sin(6.2831853f * notes[k] * t) + 0.2f * std::sin(6.2831853f * 2 * notes[k] * t);
+                ping.push_back(int16_t(6000.0f * env * v));
+            }
+    }
+    audio_play(ping, 16000);
+}
+
+// ---------------------------------------------------------------- preview
 static void scan_task(void*) {
     ppa_client_handle_t ppa = nullptr;
     ppa_client_config_t pc = {};
     pc.oper_type = PPA_OPERATION_SRM;
     pc.max_pending_trans_num = 1;
     ppa_register_client(&pc, &ppa);
-    QrReader reader;
-    // Decode at full resolution: phone-screen QR codes held a little way off are
-    // too small to read at half size.
-    uint8_t* gray = static_cast<uint8_t*>(heap_caps_malloc(size_t(cam_w) * cam_h, MALLOC_CAP_SPIRAM));
-    int frame = 0;
-    uint32_t last_log = 0;
-    int swap = -1;  // RGB565 byte order: -1 not yet measured
-    bool invert = false;  // alternate frames: dark-theme sites show light-on-dark codes
-    // Per scan: a static here froze the hint and green frame after the first scan.
-    const char* last_msg = nullptr;
+    int frame = 0, shown = 0;
+    uint32_t t0 = uint32_t(esp_timer_get_time() / 1000);
+    dec_found = false;
+    dec_busy = false;
+    dec_swap = -1;
+    if (!dec_ready) dec_ready = xSemaphoreCreateBinary();
+    xSemaphoreTake(dec_ready, 0);
+    size_t frame_bytes = size_t(cam_w) * cam_h * 2;
+    if (!dec_rgb) dec_rgb = static_cast<uint8_t*>(heap_caps_malloc(frame_bytes, MALLOC_CAP_SPIRAM));
+    dec_alive = dec_rgb && dec_ready &&
+                xTaskCreatePinnedToCoreWithCaps(decode_task, "qrdecode", 24 * 1024, nullptr, 2, nullptr, 0,
+                                                MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS;
+    if (!dec_alive) ESP_LOGE(TAG, "could not start the QR decoder");
     ESP_LOGI(TAG, "scanning %lux%lu", (unsigned long)cam_w, (unsigned long)cam_h);
-    while (running && gray) {
+    while (running) {
         v4l2_buffer b = {};
         b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         b.memory = V4L2_MEMORY_MMAP;
         if (ioctl(fd, VIDIOC_DQBUF, &b) != 0) break;
         const uint16_t* px = reinterpret_cast<const uint16_t*>(bufs[b.index]);
-        // Decode every other frame on the unmirrored, unrotated image.
-        std::string found;
-        if (swap < 0 && frame == 6) {  // let exposure settle first
+        if (dec_swap < 0 && frame == 6) {  // let exposure settle first
             int a = rgb565_roughness(px, int(cam_w), int(cam_h), false);
             int b2 = rgb565_roughness(px, int(cam_w), int(cam_h), true);
-            swap = b2 < a ? 1 : 0;
-            ESP_LOGI(TAG, "byte order: roughness as-is %d, swapped %d -> %s", a, b2, swap ? "swapped" : "as-is");
+            dec_swap = b2 < a ? 1 : 0;
+            ESP_LOGI(TAG, "byte order: roughness as-is %d, swapped %d -> %s", a, b2, dec_swap ? "swapped" : "as-is");
         }
-        if ((frame++ & 1) == 0) {
-            invert = !invert;
-            auto to_gray = [&](int step) {
-                rgb565_to_gray(px, int(cam_w), int(cam_h), step, gray, swap == 1);
-                if (invert)
-                    for (size_t i = 0, n = size_t(cam_w / step) * (cam_h / step); i < n; i++) gray[i] = 255 - gray[i];
-            };
-            to_gray(1);
-            int seen = 0;
-            for (auto& s : reader.decode(gray, int(cam_w), int(cam_h), &seen))
-                if (!s.empty()) {
-                    found = s;
-                    break;
-                }
-            if (found.empty() && seen == 0) {
-                // Half size is sharper for codes held close to a fixed-focus lens.
-                to_gray(2);
-                int seen2 = 0;
-                for (auto& s : reader.decode(gray, int(cam_w / 2), int(cam_h / 2), &seen2))
-                    if (!s.empty()) {
-                        found = s;
-                        break;
-                    }
-                seen = seen2;
-                to_gray(1);
-            }
-            // Live feedback, so the person holding the code knows what to do.
-            int rough = rgb565_roughness(px, int(cam_w), int(cam_h), swap == 1);
-            const char* msg = seen > 0   ? "QR code seen - hold still"
-                              : rough < 4 ? "Blurry - move the code further away"
-                                          : "Looking for a QR code";
-            if (msg != last_msg && bsp_display_lock(50)) {
-                if (running && hint && lv_obj_is_valid(hint)) {
-                    lv_label_set_text(hint, msg);
-                    if (frame_box && lv_obj_is_valid(frame_box))
-                        lv_obj_set_style_border_color(frame_box,
-                                                      seen > 0 ? lv_color_hex(0x2ecc71) : lv_color_white(), 0);
-                }
-                bsp_display_unlock();
-                last_msg = msg;
-            }
-            uint32_t now = uint32_t(esp_timer_get_time() / 1000);
-            if (now - last_log > 10000) {
-                last_log = now;
-                uint32_t sum = 0;
-                for (uint32_t i = 0; i < cam_w * cam_h; i += 97) sum += gray[i];
-                ESP_LOGI(TAG, "frame %d: brightness %lu/255, sharpness %d, QR shapes seen %d", frame,
-                         (unsigned long)(sum / ((cam_w * cam_h + 96) / 97)), rough, seen);
-            }
+        // Hand this frame to the decoder if it is free.
+        if (dec_alive && dec_swap >= 0 && !dec_busy && !dec_found) {
+            dec_busy = true;
+            memcpy(dec_rgb, bufs[b.index], frame_bytes);
+            xSemaphoreGive(dec_ready);
         }
-        // Mirrored, half-size preview (feels like a mirror for the front camera).
+        // Mirrored, half-size, portrait preview. Drawn under the display lock
+        // so the screen never shows a half-written frame.
         ppa_srm_oper_config_t srm = {};
         srm.in.buffer = bufs[b.index];
         srm.in.pic_w = cam_w;
@@ -245,23 +313,35 @@ static void scan_task(void*) {
         srm.scale_y = float(kPrevH) / float(cam_h);
         srm.mirror_x = true;
         srm.mode = PPA_TRANS_MODE_BLOCKING;
-        ppa_do_scale_rotate_mirror(ppa, &srm);
-        ioctl(fd, VIDIOC_QBUF, &b);
         if (bsp_display_lock(50)) {
+            ppa_do_scale_rotate_mirror(ppa, &srm);
             if (running && canvas && lv_obj_is_valid(canvas)) lv_obj_invalidate(canvas);
             bsp_display_unlock();
         }
-        if (!found.empty()) {
-            ESP_LOGI(TAG, "read a QR code (%u characters%s)", unsigned(found.size()), invert ? ", light on dark" : "");
+        ioctl(fd, VIDIOC_QBUF, &b);
+        frame++;
+        shown++;
+        uint32_t now = uint32_t(esp_timer_get_time() / 1000);
+        if (now - t0 >= 10000) {
+            ESP_LOGI(TAG, "preview %.1f fps", shown * 1000.0f / float(now - t0));
+            t0 = now;
+            shown = 0;
+        }
+        if (dec_found) {
+            std::string found = dec_result;
+            ESP_LOGI(TAG, "read a QR code (%u characters%s)", unsigned(found.size()),
+                     dec_inverted ? ", light on dark" : "");
             running = false;
+            play_ping();
             auto cb = on_code_cb;
             ui_post([cb, found] {
                 if (cb) cb(found);
             });
         }
-        vTaskDelay(pdMS_TO_TICKS(5));
+        vTaskDelay(1);
     }
-    if (gray) heap_caps_free(gray);
+    running = false;
+    for (int i = 0; i < 300 && dec_alive; i++) vTaskDelay(pdMS_TO_TICKS(10));
     ppa_unregister_client(ppa);
     task_alive = false;
     vTaskDeleteWithCaps(nullptr);
@@ -293,6 +373,10 @@ void camera_scan_start(lv_obj_t* parent, std::function<void(const std::string&)>
     lv_obj_set_style_pad_all(hint, 10, 0);
     lv_obj_set_style_radius(hint, 12, 0);
     lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -24);
+    if (task_alive) {  // the last scan has not wound down yet
+        lv_label_set_text(hint, "Camera busy - go back and try again");
+        return;
+    }
     if (!preview || !open_camera()) {
         lv_obj_delete(hint);
         hint = nullptr;
@@ -318,8 +402,9 @@ void camera_scan_start(lv_obj_t* parent, std::function<void(const std::string&)>
 
 void camera_scan_stop() {
     running = false;
-    // Called with the display lock held; the task only waits 50 ms for it.
-    for (int i = 0; i < 40 && task_alive; i++) vTaskDelay(pdMS_TO_TICKS(10));
+    // Called with the display lock held; the tasks only wait 50 ms for it.
+    // A decode already under way can take about a second to finish.
+    for (int i = 0; i < 150 && task_alive; i++) vTaskDelay(pdMS_TO_TICKS(10));
     canvas = nullptr;
     hint = nullptr;
     frame_box = nullptr;

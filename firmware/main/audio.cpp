@@ -13,7 +13,9 @@
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <mutex>
 #include <string>
 
@@ -117,6 +119,17 @@ static void play_task(void* arg) {
         size_t wrote = 0;
         std::lock_guard<std::mutex> l(io_mu);
         codec->i2s_write(out.data(), m * 4, &wrote, 200);
+    }
+    // The I2S DMA ring (6 x 240 frames) is not auto-cleared, so after a short
+    // sound its stale buffers replay: a click came out as a rattle of three.
+    // Push two rings of silence so the last thing it holds is zeros.
+    if (j->gen == play_gen) {
+        std::fill(out.begin(), out.end(), 0);
+        std::lock_guard<std::mutex> l(io_mu);
+        for (int k = 0; k < 3; k++) {
+            size_t wrote = 0;
+            codec->i2s_write(out.data(), kOut * 4, &wrote, 200);
+        }
     }
     delete j;
     vTaskDelete(nullptr);

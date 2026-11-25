@@ -1,6 +1,7 @@
 // Setup, lock screen, home screen, signer app, approvals and settings.
 #include <algorithm>
 #include <cstring>
+#include <cmath>
 #include <ctime>
 #include <deque>
 #include <memory>
@@ -193,12 +194,19 @@ static void key_click() {
     if (!S || !S->play) return;
     static std::vector<int16_t> click;
     if (click.empty()) {
-        // 8 ms of a 2.4 kHz tone at 16 kHz, quiet, with a fast fade-out.
-        const int n = 128;
+        // A soft, dull key clunk: 45 ms of a sine falling 260 -> 150 Hz with a
+        // little second harmonic for body, 1.5 ms attack and a quick decay.
+        // Small speakers barely reproduce below ~150 Hz, so it stays above that.
+        const int rate = 16000, n = rate * 45 / 1000;
         click.resize(n);
+        float phase = 0;
         for (int i = 0; i < n; i++) {
-            float env = 1.0f - float(i) / n;
-            click[i] = int16_t(2500.0f * env * env * ((i / 3) % 2 ? 1.0f : -1.0f));
+            float t = float(i) / rate;
+            float f = 150.0f + 110.0f * std::exp(-t / 0.012f);
+            phase += 6.2831853f * f / rate;
+            float env = std::min(1.0f, t / 0.0015f) * std::exp(-t / 0.011f);
+            float v = std::sin(phase) + 0.35f * std::sin(2 * phase);
+            click[i] = int16_t(7000.0f * env * v);
         }
     }
     S->play(click, 16000);
