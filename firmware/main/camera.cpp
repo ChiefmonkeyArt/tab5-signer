@@ -159,6 +159,7 @@ static void scan_task(void*) {
     int frame = 0;
     uint32_t last_log = 0;
     int swap = -1;  // RGB565 byte order: -1 not yet measured
+    bool invert = false;  // alternate frames: dark-theme sites show light-on-dark codes
     // Per scan: a static here froze the hint and green frame after the first scan.
     const char* last_msg = nullptr;
     ESP_LOGI(TAG, "scanning %lux%lu", (unsigned long)cam_w, (unsigned long)cam_h);
@@ -177,7 +178,13 @@ static void scan_task(void*) {
             ESP_LOGI(TAG, "byte order: roughness as-is %d, swapped %d -> %s", a, b2, swap ? "swapped" : "as-is");
         }
         if ((frame++ & 1) == 0) {
-            rgb565_to_gray(px, int(cam_w), int(cam_h), 1, gray, swap == 1);
+            invert = !invert;
+            auto to_gray = [&](int step) {
+                rgb565_to_gray(px, int(cam_w), int(cam_h), step, gray, swap == 1);
+                if (invert)
+                    for (size_t i = 0, n = size_t(cam_w / step) * (cam_h / step); i < n; i++) gray[i] = 255 - gray[i];
+            };
+            to_gray(1);
             int seen = 0;
             for (auto& s : reader.decode(gray, int(cam_w), int(cam_h), &seen))
                 if (!s.empty()) {
@@ -186,7 +193,7 @@ static void scan_task(void*) {
                 }
             if (found.empty() && seen == 0) {
                 // Half size is sharper for codes held close to a fixed-focus lens.
-                rgb565_to_gray(px, int(cam_w), int(cam_h), 2, gray, swap == 1);
+                to_gray(2);
                 int seen2 = 0;
                 for (auto& s : reader.decode(gray, int(cam_w / 2), int(cam_h / 2), &seen2))
                     if (!s.empty()) {
@@ -194,7 +201,7 @@ static void scan_task(void*) {
                         break;
                     }
                 seen = seen2;
-                rgb565_to_gray(px, int(cam_w), int(cam_h), 1, gray, swap == 1);
+                to_gray(1);
             }
             // Live feedback, so the person holding the code knows what to do.
             int rough = rgb565_roughness(px, int(cam_w), int(cam_h), swap == 1);
@@ -245,7 +252,7 @@ static void scan_task(void*) {
             bsp_display_unlock();
         }
         if (!found.empty()) {
-            ESP_LOGI(TAG, "read a QR code (%u characters)", unsigned(found.size()));
+            ESP_LOGI(TAG, "read a QR code (%u characters%s)", unsigned(found.size()), invert ? ", light on dark" : "");
             running = false;
             auto cb = on_code_cb;
             ui_post([cb, found] {
