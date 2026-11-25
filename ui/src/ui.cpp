@@ -194,19 +194,27 @@ static void key_click() {
     if (!S || !S->play) return;
     static std::vector<int16_t> click;
     if (click.empty()) {
-        // A soft, dull key clunk: 45 ms of a sine falling 260 -> 150 Hz with a
-        // little second harmonic for body, 1.5 ms attack and a quick decay.
-        // Small speakers barely reproduce below ~150 Hz, so it stays above that.
-        const int rate = 16000, n = rate * 45 / 1000;
+        // A dull "thock": a 40 ms tone falling 800 -> 420 Hz with a few
+        // harmonics, plus a 2 ms puff of band-limited noise for the hit.
+        // The Tab5's small speaker plays almost nothing below ~700 Hz, so a
+        // deeper clunk (tried first) was silent on the device.
+        const int rate = 16000, n = rate * 40 / 1000;
         click.resize(n);
-        float phase = 0;
+        float phase = 0, lp1 = 0, lp2 = 0;
+        uint32_t seed = 12345;
         for (int i = 0; i < n; i++) {
             float t = float(i) / rate;
-            float f = 150.0f + 110.0f * std::exp(-t / 0.012f);
+            float f = 420.0f + 380.0f * std::exp(-t / 0.008f);
             phase += 6.2831853f * f / rate;
-            float env = std::min(1.0f, t / 0.0015f) * std::exp(-t / 0.011f);
-            float v = std::sin(phase) + 0.35f * std::sin(2 * phase);
-            click[i] = int16_t(7000.0f * env * v);
+            float body = (std::sin(phase) + 0.5f * std::sin(2 * phase) + 0.25f * std::sin(3 * phase)) / 1.75f;
+            float env = std::min(1.0f, t / 0.001f) * std::exp(-t / 0.009f);
+            seed = seed * 1664525u + 1013904223u;
+            float w = float(int32_t(seed)) / 2147483648.0f;
+            lp1 += 0.62f * (w - lp1);    // ~2.5 kHz low-pass
+            lp2 += 0.27f * (lp1 - lp2);  // minus ~800 Hz low-pass = band-pass
+            float hit = (lp1 - lp2) * std::exp(-t / 0.002f);
+            float v = 11000.0f * env * body + 9000.0f * hit;
+            click[i] = int16_t(std::max(-30000.0f, std::min(30000.0f, v)));
         }
     }
     S->play(click, 16000);
