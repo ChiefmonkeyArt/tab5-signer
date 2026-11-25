@@ -157,8 +157,10 @@ static void scan_task(void*) {
     // too small to read at half size.
     uint8_t* gray = static_cast<uint8_t*>(heap_caps_malloc(size_t(cam_w) * cam_h, MALLOC_CAP_SPIRAM));
     int frame = 0;
-    uint32_t last_log = 0, last_pic = 0;
+    uint32_t last_log = 0;
     int swap = -1;  // RGB565 byte order: -1 not yet measured
+    // Per scan: a static here froze the hint and green frame after the first scan.
+    const char* last_msg = nullptr;
     ESP_LOGI(TAG, "scanning %lux%lu", (unsigned long)cam_w, (unsigned long)cam_h);
     while (running && gray) {
         v4l2_buffer b = {};
@@ -199,7 +201,6 @@ static void scan_task(void*) {
             const char* msg = seen > 0   ? "QR code seen - hold still"
                               : rough < 4 ? "Blurry - move the code further away"
                                           : "Looking for a QR code";
-            static const char* last_msg = nullptr;
             if (msg != last_msg && bsp_display_lock(50)) {
                 if (running && hint && lv_obj_is_valid(hint)) {
                     lv_label_set_text(hint, msg);
@@ -211,34 +212,12 @@ static void scan_task(void*) {
                 last_msg = msg;
             }
             uint32_t now = uint32_t(esp_timer_get_time() / 1000);
-            if (now - last_log > 2000) {
+            if (now - last_log > 10000) {
                 last_log = now;
                 uint32_t sum = 0;
                 for (uint32_t i = 0; i < cam_w * cam_h; i += 97) sum += gray[i];
                 ESP_LOGI(TAG, "frame %d: brightness %lu/255, sharpness %d, QR shapes seen %d", frame,
                          (unsigned long)(sum / ((cam_w * cam_h + 96) / 97)), rough, seen);
-            }
-            if (now - last_pic > 10000) {
-                // Small text picture of what the reader sees (unrotated sensor view).
-                last_pic = now;
-                static const char ramp[] = " .:-=+*#%@";
-                printf("camera picture %lux%lu, 64x24:\n", (unsigned long)cam_w, (unsigned long)cam_h);
-                for (int ty = 0; ty < 24; ty++) {
-                    char line[66];
-                    for (int tx = 0; tx < 64; tx++) {
-                        uint32_t s2 = 0, n2 = 0;
-                        uint32_t y0 = ty * cam_h / 24, y1 = (ty + 1) * cam_h / 24;
-                        uint32_t x0 = tx * cam_w / 64, x1 = (tx + 1) * cam_w / 64;
-                        for (uint32_t yy = y0; yy < y1; yy += 4)
-                            for (uint32_t xx = x0; xx < x1; xx += 4) {
-                                s2 += gray[yy * cam_w + xx];
-                                n2++;
-                            }
-                        line[tx] = ramp[(n2 ? s2 / n2 : 0) * 9 / 255];
-                    }
-                    line[64] = 0;
-                    printf("cam|%s|\n", line);
-                }
             }
         }
         // Mirrored, half-size preview (feels like a mirror for the front camera).
@@ -266,6 +245,7 @@ static void scan_task(void*) {
             bsp_display_unlock();
         }
         if (!found.empty()) {
+            ESP_LOGI(TAG, "read a QR code (%u characters)", unsigned(found.size()));
             running = false;
             auto cb = on_code_cb;
             ui_post([cb, found] {

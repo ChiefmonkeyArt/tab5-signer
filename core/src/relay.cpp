@@ -195,6 +195,10 @@ void RelayPool::dispatch(Conn& c, const std::string& msg) {
 void RelayPool::run(std::shared_ptr<Conn> c) {
     WsClient ws;
     uint32_t backoff = 1000;
+    // Log a failing relay once, then only when the reason changes or every
+    // 10th try, so a relay that is down doesn't flood the console.
+    std::string logged_err;
+    unsigned fails = 0;
     while (!c->stop) {
         std::string err;
         if (!ws.connect(c->url, 10000, err)) {
@@ -202,7 +206,12 @@ void RelayPool::run(std::shared_ptr<Conn> c) {
                 std::lock_guard<std::mutex> l(c->mu);
                 c->last_error = err;
             }
-            T5LOG("relay", "%s: %s (retry in %us)", c->url.c_str(), err.c_str(), unsigned(backoff / 1000));
+            ++fails;
+            if (err != logged_err || fails % 10 == 0) {
+                T5LOG("relay", "%s: %s (try %u, retry in %us)", c->url.c_str(), err.c_str(), fails,
+                      unsigned(backoff / 1000));
+                logged_err = err;
+            }
             for (uint32_t w = 0; w < backoff && !c->stop; w += 100) platform_sleep_ms(100);
             backoff = std::min<uint32_t>(backoff * 2, 60000);
             continue;
@@ -224,7 +233,12 @@ void RelayPool::run(std::shared_ptr<Conn> c) {
             std::lock_guard<std::mutex> l(mu_);
             for (auto& s : subs_) ws.send_text(req_msg(s.first, s.second));
         }
-        T5LOG("relay", "%s: connected", c->url.c_str());
+        if (fails)
+            T5LOG("relay", "%s: connected after %u failed tries", c->url.c_str(), fails);
+        else
+            T5LOG("relay", "%s: connected", c->url.c_str());
+        fails = 0;
+        logged_err.clear();
         uint64_t last_rx = platform_millis();
         while (!c->stop && ws.is_open()) {
             for (;;) {

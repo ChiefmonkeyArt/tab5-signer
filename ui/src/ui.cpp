@@ -188,8 +188,38 @@ void toast(const std::string& text) {
 struct KeyCb {
     std::function<void(const char*)> fn;
 };
+// A tiny click from the speaker on each key: the Tab5 has no vibration motor.
+static void key_click() {
+    if (!S || !S->play) return;
+    static std::vector<int16_t> click;
+    if (click.empty()) {
+        // 8 ms of a 2.4 kHz tone at 16 kHz, quiet, with a fast fade-out.
+        const int n = 128;
+        click.resize(n);
+        for (int i = 0; i < n; i++) {
+            float env = 1.0f - float(i) / n;
+            click[i] = int16_t(2500.0f * env * env * ((i / 3) % 2 ? 1.0f : -1.0f));
+        }
+    }
+    S->play(click, 16000);
+}
+
+// Confirm key: green, brighter while pressed, so it stands out from the digits.
+static void key_draw(lv_event_t* e) {
+    lv_draw_task_t* t = lv_event_get_draw_task(e);
+    auto* base = static_cast<lv_draw_dsc_base_t*>(lv_draw_task_get_draw_dsc(t));
+    if (!base || base->part != LV_PART_ITEMS || lv_draw_task_get_type(t) != LV_DRAW_TASK_TYPE_FILL) return;
+    lv_obj_t* m = static_cast<lv_obj_t*>(lv_event_get_target(e));
+    const char* txt = lv_buttonmatrix_get_button_text(m, base->id1);
+    if (!txt || std::strcmp(txt, LV_SYMBOL_OK) != 0) return;
+    bool pressed = lv_obj_has_state(m, LV_STATE_PRESSED) && lv_buttonmatrix_get_selected_button(m) == base->id1;
+    lv_draw_fill_dsc_t* f = lv_draw_task_get_fill_dsc(t);
+    if (f) f->color = pressed ? GOOD : lv_color_hex(0x1E7A37);
+}
+
 static void key_evt(lv_event_t* e) {
     lv_obj_t* m = static_cast<lv_obj_t*>(lv_event_get_target(e));
+    key_click();
     auto* k = static_cast<KeyCb*>(lv_event_get_user_data(e));
     uint32_t id = lv_buttonmatrix_get_selected_button(m);
     const char* t = lv_buttonmatrix_get_button_text(m, id);
@@ -213,6 +243,8 @@ lv_obj_t* keypad(lv_obj_t* p, const char* map[], std::function<void(const char*)
     lv_obj_set_style_bg_color(m, ACCENT, LV_PART_ITEMS | LV_STATE_PRESSED);
     auto* k = new KeyCb{std::move(on_key)};
     lv_obj_add_event_cb(m, key_evt, LV_EVENT_VALUE_CHANGED, k);
+    lv_obj_add_flag(m, LV_OBJ_FLAG_SEND_DRAW_TASK_EVENTS);
+    lv_obj_add_event_cb(m, key_draw, LV_EVENT_DRAW_TASK_ADDED, nullptr);
     lv_obj_add_event_cb(m, key_free, LV_EVENT_DELETE, k);
     return m;
 }
@@ -371,11 +403,26 @@ static void show_pin(int mode, std::string first, std::string import_nsec) {
         if (!std::strcmp(k, LV_SYMBOL_BACKSPACE)) {
             if (!pin->empty()) pin->pop_back();
         } else if (!std::strcmp(k, LV_SYMBOL_OK)) {
-            std::string err;
-            std::string p = *pin;
+            if (pin->empty()) return;
+            auto pp = std::shared_ptr<std::string>(new std::string(*pin), zero_del);
             pin->assign(pin->size(), '\0');
             pin->clear();
             set_dots(0);
+            // The PIN check takes a few seconds (PBKDF2). Say so and let the
+            // screen redraw before starting, instead of looking frozen.
+            lv_label_set_text(msg, "Checking PIN...");
+            lv_obj_set_style_text_color(msg, TEXT, 0);
+            lv_timer_t* tm = lv_timer_create(
+                [](lv_timer_t* tm) {
+                    auto* fn = static_cast<std::function<void()>*>(lv_timer_get_user_data(tm));
+                    lv_timer_delete(tm);
+                    (*fn)();
+                    delete fn;
+                },
+                60, new std::function<void()>([=] {
+                    if (!lv_obj_is_valid(msg)) return;
+            std::string err;
+            std::string p = *pp;
             if (mode == PIN_UNLOCK) {
                 VaultSecrets sec;
                 int left;
@@ -434,6 +481,8 @@ static void show_pin(int mode, std::string first, std::string import_nsec) {
                 }
             }
             if (!p.empty()) secure_zero(&p[0], p.size());
+                }));
+            (void)tm;
             return;
         } else if (pin->size() < size_t(Vault::kMaxPinLen)) {
             *pin += k;
