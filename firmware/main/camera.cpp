@@ -264,7 +264,7 @@ static void scan_task(void*) {
     if (gray) heap_caps_free(gray);
     ppa_unregister_client(ppa);
     task_alive = false;
-    vTaskDelete(nullptr);
+    vTaskDeleteWithCaps(nullptr);
 }
 
 void camera_scan_start(lv_obj_t* parent, std::function<void(const std::string&)> on_code) {
@@ -304,7 +304,16 @@ void camera_scan_start(lv_obj_t* parent, std::function<void(const std::string&)>
     }
     running = true;
     task_alive = true;
-    xTaskCreatePinnedToCore(scan_task, "qrscan", 24 * 1024, nullptr, 4, nullptr, 1);
+    // Stack in PSRAM: by the time the scanner opens, relay TLS sessions have
+    // used most of the internal RAM and a 24 KB internal stack can fail.
+    if (xTaskCreatePinnedToCoreWithCaps(scan_task, "qrscan", 24 * 1024, nullptr, 4, nullptr, 1,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+        running = false;
+        task_alive = false;
+        ESP_LOGE(TAG, "could not start the scanner (internal RAM free %u)",
+                 unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)));
+        lv_label_set_text(hint, "Scanner could not start - go back and try again");
+    }
 }
 
 void camera_scan_stop() {
