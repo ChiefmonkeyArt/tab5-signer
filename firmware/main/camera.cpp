@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 
 #include "t5/qr.h"
@@ -104,7 +105,8 @@ static void scan_task(void*) {
     // too small to read at half size.
     uint8_t* gray = static_cast<uint8_t*>(heap_caps_malloc(size_t(cam_w) * cam_h, MALLOC_CAP_SPIRAM));
     int frame = 0;
-    uint32_t last_log = 0;
+    uint32_t last_log = 0, last_pic = 0;
+    int swap = -1;  // RGB565 byte order: -1 not yet measured
     ESP_LOGI(TAG, "scanning %lux%lu", (unsigned long)cam_w, (unsigned long)cam_h);
     while (running && gray) {
         v4l2_buffer b = {};
@@ -114,14 +116,32 @@ static void scan_task(void*) {
         const uint16_t* px = reinterpret_cast<const uint16_t*>(bufs[b.index]);
         // Decode every other frame on the unmirrored, unrotated image.
         std::string found;
+        if (swap < 0 && frame == 6) {  // let exposure settle first
+            int a = rgb565_roughness(px, int(cam_w), int(cam_h), false);
+            int b2 = rgb565_roughness(px, int(cam_w), int(cam_h), true);
+            swap = b2 < a ? 1 : 0;
+            ESP_LOGI(TAG, "byte order: roughness as-is %d, swapped %d -> %s", a, b2, swap ? "swapped" : "as-is");
+        }
         if ((frame++ & 1) == 0) {
-            rgb565_to_gray(px, int(cam_w), int(cam_h), 1, gray);
+            rgb565_to_gray(px, int(cam_w), int(cam_h), 1, gray, swap == 1);
             int seen = 0;
             for (auto& s : reader.decode(gray, int(cam_w), int(cam_h), &seen))
                 if (!s.empty()) {
                     found = s;
                     break;
                 }
+            if (found.empty() && seen == 0) {
+                // Half size is sharper for codes held close to a fixed-focus lens.
+                rgb565_to_gray(px, int(cam_w), int(cam_h), 2, gray, swap == 1);
+                int seen2 = 0;
+                for (auto& s : reader.decode(gray, int(cam_w / 2), int(cam_h / 2), &seen2))
+                    if (!s.empty()) {
+                        found = s;
+                        break;
+                    }
+                seen = seen2;
+                rgb565_to_gray(px, int(cam_w), int(cam_h), 1, gray, swap == 1);
+            }
             uint32_t now = uint32_t(esp_timer_get_time() / 1000);
             if (now - last_log > 2000) {
                 last_log = now;
@@ -129,6 +149,28 @@ static void scan_task(void*) {
                 for (uint32_t i = 0; i < cam_w * cam_h; i += 97) sum += gray[i];
                 ESP_LOGI(TAG, "frame %d: brightness %lu/255, QR shapes seen %d", frame,
                          (unsigned long)(sum / ((cam_w * cam_h + 96) / 97)), seen);
+            }
+            if (now - last_pic > 10000) {
+                // Small text picture of what the reader sees (unrotated sensor view).
+                last_pic = now;
+                static const char ramp[] = " .:-=+*#%@";
+                printf("camera picture %lux%lu, 64x24:\n", (unsigned long)cam_w, (unsigned long)cam_h);
+                for (int ty = 0; ty < 24; ty++) {
+                    char line[66];
+                    for (int tx = 0; tx < 64; tx++) {
+                        uint32_t s2 = 0, n2 = 0;
+                        uint32_t y0 = ty * cam_h / 24, y1 = (ty + 1) * cam_h / 24;
+                        uint32_t x0 = tx * cam_w / 64, x1 = (tx + 1) * cam_w / 64;
+                        for (uint32_t yy = y0; yy < y1; yy += 4)
+                            for (uint32_t xx = x0; xx < x1; xx += 4) {
+                                s2 += gray[yy * cam_w + xx];
+                                n2++;
+                            }
+                        line[tx] = ramp[(n2 ? s2 / n2 : 0) * 9 / 255];
+                    }
+                    line[64] = 0;
+                    printf("cam|%s|\n", line);
+                }
             }
         }
         // Mirrored, half-size preview (feels like a mirror for the front camera).

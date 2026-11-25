@@ -22,6 +22,9 @@ class QrReader {
 };
 
 // RGB565 (little endian) to grayscale, shrinking by `step` in both directions.
-void rgb565_to_gray(const uint16_t* src, int w, int h, int step, uint8_t* dst);
+void rgb565_to_gray(const uint16_t* src, int w, int h, int step, uint8_t* dst, bool swap_bytes = false);
+// Mean absolute difference between neighbouring pixels on a few rows: real
+// pictures are smooth, so the right RGB565 byte order gives the lower value.
+int rgb565_roughness(const uint16_t* src, int w, int h, bool swap_bytes);
 
 }  // namespace t5

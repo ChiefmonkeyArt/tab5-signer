@@ -40,15 +40,38 @@ std::vector<std::string> QrReader::decode(const uint8_t* gray, int w, int h, int
     return out;
 }
 
-void rgb565_to_gray(const uint16_t* src, int w, int h, int step, uint8_t* dst) {
+static inline uint8_t px_gray(uint16_t p) {
+    int r = (p >> 11) & 0x1f, g = (p >> 5) & 0x3f, b = p & 0x1f;
+    int r8 = (r << 3) | (r >> 2), g8 = (g << 2) | (g >> 4), b8 = (b << 3) | (b >> 2);
+    return uint8_t((77 * r8 + 150 * g8 + 29 * b8) >> 8);
+}
+
+int rgb565_roughness(const uint16_t* src, int w, int h, bool swap_bytes) {
+    long sum = 0, n = 0;
+    for (int y = h / 8; y < h; y += h / 8) {
+        const uint16_t* row = src + size_t(y) * w;
+        for (int x = 1; x < w; x++) {
+            uint16_t a = row[x - 1], b = row[x];
+            if (swap_bytes) {
+                a = uint16_t((a >> 8) | (a << 8));
+                b = uint16_t((b >> 8) | (b << 8));
+            }
+            int d = int(px_gray(a)) - int(px_gray(b));
+            sum += d < 0 ? -d : d;
+            n++;
+        }
+    }
+    return n ? int(sum / n) : 0;
+}
+
+void rgb565_to_gray(const uint16_t* src, int w, int h, int step, uint8_t* dst, bool swap_bytes) {
     int ow = w / step, oh = h / step;
     for (int y = 0; y < oh; y++) {
         const uint16_t* row = src + size_t(y) * step * w;
         for (int x = 0; x < ow; x++) {
             uint16_t p = row[x * step];
-            int r = (p >> 11) & 0x1f, g = (p >> 5) & 0x3f, b = p & 0x1f;
-            int r8 = (r << 3) | (r >> 2), g8 = (g << 2) | (g >> 4), b8 = (b << 3) | (b >> 2);
-            dst[size_t(y) * ow + x] = uint8_t((77 * r8 + 150 * g8 + 29 * b8) >> 8);
+            if (swap_bytes) p = uint16_t((p >> 8) | (p << 8));
+            dst[size_t(y) * ow + x] = px_gray(p);
         }
     }
 }
