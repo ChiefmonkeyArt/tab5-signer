@@ -29,7 +29,7 @@ static constexpr int kBufs = 2;
 static constexpr int kPrevW = 640, kPrevH = 360;  // scaled frame size (half of 1280x720)
 // The sensor is mounted for landscape; the UI is portrait, so the preview is
 // turned a quarter and shown kPrevH wide by kPrevW tall.
-static constexpr ppa_srm_rotation_angle_t kPrevRotation = PPA_SRM_ROTATION_ANGLE_90;
+static constexpr ppa_srm_rotation_angle_t kPrevRotation = PPA_SRM_ROTATION_ANGLE_270;
 
 static int fd = -1;
 static uint32_t cam_w = 0, cam_h = 0;
