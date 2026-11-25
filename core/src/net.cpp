@@ -152,10 +152,15 @@ bool NetConn::connect(const std::string& host, int port, bool tls, int timeout_m
     }
     std::string why = "no address";
     for (addrinfo* a = res; a; a = a->ai_next) {
-        const char* fam = a->ai_family == AF_INET6 ? "IPv6" : "IPv4";
+        char ip[64] = "?";
+        if (a->ai_family == AF_INET)
+            inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in*>(a->ai_addr)->sin_addr, ip, sizeof ip);
+        else if (a->ai_family == AF_INET6)
+            inet_ntop(AF_INET6, &reinterpret_cast<sockaddr_in6*>(a->ai_addr)->sin6_addr, ip, sizeof ip);
+        std::string fam = std::string(a->ai_family == AF_INET6 ? "IPv6 " : "IPv4 ") + ip;
         p.fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
         if (p.fd < 0) {
-            why = std::string(fam) + " socket: " + strerror(errno);
+            why = fam + " socket: " + strerror(errno);
             continue;
         }
         int fl = fcntl(p.fd, F_GETFL, 0);
@@ -166,9 +171,9 @@ bool NetConn::connect(const std::string& host, int port, bool tls, int timeout_m
             socklen_t el = sizeof e;
             getsockopt(p.fd, SOL_SOCKET, SO_ERROR, &e, &el);
             if (e == 0) break;
-            why = std::string(fam) + ": " + strerror(e);
+            why = fam + ": " + strerror(e);
         } else {
-            why = std::string(fam) + ": " + (r < 0 && errno != EINPROGRESS ? strerror(errno) : "timed out");
+            why = fam + ": " + (r < 0 && errno != EINPROGRESS ? strerror(errno) : "timed out");
         }
         ::close(p.fd);
         p.fd = -1;

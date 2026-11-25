@@ -45,7 +45,11 @@ static void on_event(void*, esp_event_base_t base, int32_t id, void* data) {
         if (want && !scanning) esp_wifi_connect();  // keep trying; the driver backs off
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         connected = true;
-        ESP_LOGI(TAG, "online");
+        auto* g = static_cast<ip_event_got_ip_t*>(data);
+        esp_netif_dns_info_t dns{};
+        if (g && g->esp_netif) esp_netif_get_dns_info(g->esp_netif, ESP_NETIF_DNS_MAIN, &dns);
+        ESP_LOGI(TAG, "online: ip " IPSTR ", gateway " IPSTR ", dns " IPSTR, IP2STR(&g->ip_info.ip),
+                 IP2STR(&g->ip_info.gw), IP2STR(&dns.ip.u_addr.ip4));
         if (!sntp_started) {
             esp_sntp_config_t c = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
             esp_netif_sntp_init(&c);
