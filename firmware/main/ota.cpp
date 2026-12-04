@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <sstream>
 
+#include "flash_guard.h"
 #include "t5/bytes.h"
 #include "t5/nip19.h"
 #include "wifi.h"
@@ -26,12 +27,16 @@ namespace {
 class OtaSink : public UpdateSink {
    public:
     bool begin(size_t size, std::string& err) override {
-        part_ = esp_ota_get_next_update_partition(nullptr);
+        // The download runs on a thread with a PSRAM stack; flash calls can't.
+        esp_err_t e = ESP_FAIL;
+        on_internal_stack([&] {
+            part_ = esp_ota_get_next_update_partition(nullptr);
+            if (part_ && size <= part_->size) e = esp_ota_begin(part_, size, &h_);
+        });
         if (!part_ || size > part_->size) {
             err = "no room for the update";
             return false;
         }
-        esp_err_t e = esp_ota_begin(part_, size, &h_);
         if (e != ESP_OK) {
             err = std::string("couldn't prepare the spare slot: ") + esp_err_to_name(e);
             return false;
@@ -41,7 +46,8 @@ class OtaSink : public UpdateSink {
         return true;
     }
     bool write(const uint8_t* p, size_t n, std::string& err) override {
-        esp_err_t e = esp_ota_write(h_, p, n);
+        esp_err_t e = ESP_FAIL;
+        on_internal_stack([&] { e = esp_ota_write(h_, p, n); });
         if (e != ESP_OK) {
             err = std::string("write failed: ") + esp_err_to_name(e);
             return false;
@@ -49,19 +55,20 @@ class OtaSink : public UpdateSink {
         return true;
     }
     void abort() override {
-        if (open_) esp_ota_abort(h_);
+        if (open_) on_internal_stack([&] { esp_ota_abort(h_); });
         open_ = false;
     }
     bool finish(std::string& err) override {
         // esp_ota_end checks the image (and its Secure Boot signature on hardened builds).
-        esp_err_t e = esp_ota_end(h_);
+        esp_err_t e = ESP_FAIL;
+        on_internal_stack([&] { e = esp_ota_end(h_); });
         open_ = false;
         if (e != ESP_OK) {
             err = e == ESP_ERR_OTA_VALIDATE_FAILED ? "the file isn't valid firmware for this Tab5"
                                                    : std::string("couldn't finish: ") + esp_err_to_name(e);
             return false;
         }
-        e = esp_ota_set_boot_partition(part_);
+        on_internal_stack([&] { e = esp_ota_set_boot_partition(part_); });
         if (e != ESP_OK) {
             err = std::string("couldn't switch slots: ") + esp_err_to_name(e);
             return false;
@@ -81,12 +88,14 @@ class OtaSink : public UpdateSink {
 std::unique_ptr<UpdateSink> ota_sink() { return std::unique_ptr<UpdateSink>(new OtaSink()); }
 
 void ota_confirm() {
-    esp_ota_img_states_t st;
-    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK &&
-        st == ESP_OTA_IMG_PENDING_VERIFY) {
-        esp_ota_mark_app_valid_cancel_rollback();
-        ESP_LOGI(TAG, "new firmware confirmed");
-    }
+    on_internal_stack([] {
+        esp_ota_img_states_t st;
+        if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK &&
+            st == ESP_OTA_IMG_PENDING_VERIFY) {
+            esp_ota_mark_app_valid_cancel_rollback();
+            ESP_LOGI(TAG, "new firmware confirmed");
+        }
+    });
 }
 
 void ota_restart() {
@@ -129,7 +138,7 @@ std::vector<std::pair<std::string, std::string>> device_diagnostics() {
     d.push_back({"Screen", bsp_display_get_panel_ic()});
     const esp_partition_t* run = esp_ota_get_running_partition();
     esp_ota_img_states_t st = ESP_OTA_IMG_UNDEFINED;
-    esp_ota_get_state_partition(run, &st);
+    on_internal_stack([&] { esp_ota_get_state_partition(run, &st); });
     std::snprintf(b, sizeof b, "%s%s", run ? run->label : "?", st == ESP_OTA_IMG_PENDING_VERIFY ? " (on trial)" : "");
     d.push_back({"Slot", b});
     std::snprintf(b, sizeof b, "%u KB free of %u KB", unsigned(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024),

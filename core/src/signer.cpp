@@ -288,6 +288,7 @@ void Signer::handle(const Event& e) {
                          ct_equal(reinterpret_cast<const uint8_t*>(secret.data()),
                                   reinterpret_cast<const uint8_t*>(bunker_secret_.data()), secret.size());
         if (!known && !secret_ok) {
+            T5LOG("signer", "connect from unknown app %.16s...", e.pubkey.c_str());
             reply(e.pubkey, r.rpc_id, "", "unknown app: scan or show a new code", nip04);
             return;
         }

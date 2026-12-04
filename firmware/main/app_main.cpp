@@ -7,6 +7,7 @@
 
 #include "audio.h"
 #include "camera.h"
+#include "flash_guard.h"
 #include "nvs_storage.h"
 #include "ota.h"
 #include "t5/version.h"
@@ -33,6 +34,11 @@ static void show_fatal(const char* msg) {
 }
 
 extern "C" void app_main(void) {
+    // Thread stacks go in PSRAM (internal RAM runs out once all the relays connect);
+    // flash access is routed through the internal-stack worker. See flash_guard.h.
+    flash_guard_start();
+    use_psram_thread_stacks();
+
     // Default NVS holds Wi-Fi PHY calibration only. Secrets live in "signer".
     esp_err_t e = nvs_flash_init();
     if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -56,6 +62,10 @@ extern "C" void app_main(void) {
     cfg.flags.sw_rotate = false;  // portrait, as the panel is mounted
     bsp_display_start_with_config(&cfg);
     bsp_display_backlight_on();
+    // Threads started from UI callbacks run on the LVGL task; give it the same setting.
+    bsp_display_lock(0);
+    lv_async_call([](void*) { use_psram_thread_stacks(); }, nullptr);
+    bsp_display_unlock();
     ESP_LOGI(TAG, "Torii Companion %s, panel: %s", T5_VERSION, bsp_display_get_panel_ic());
 
     static NvsStorage st;

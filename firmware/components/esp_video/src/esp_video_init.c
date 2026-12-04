@@ -11,6 +11,7 @@
 #include "esp_log.h"
 
 #include "esp_sccb_i2c.h"
+#include "esp_sccb_intf.h"
 #include "esp_cam_sensor_detect.h"
 
 #include "esp_video_init.h"
@@ -201,10 +202,15 @@ esp_err_t esp_video_init(const esp_video_init_config_t *config)
     }
 #endif
 
+    // Torii Companion: Tab5 units ship with different sensors (SC2336 or SC202CS),
+    // so try every MIPI-CSI driver and keep the first that answers, instead of
+    // failing on the first one that doesn't.
+    bool csi_found = false;
+    bool csi_tried = false;
     for (esp_cam_sensor_detect_fn_t *p = &__esp_cam_sensor_detect_fn_array_start;
          p < &__esp_cam_sensor_detect_fn_array_end; ++p) {
 #if CONFIG_ESP_VIDEO_ENABLE_MIPI_CSI_VIDEO_DEVICE
-        if (p->port == ESP_CAM_SENSOR_MIPI_CSI && config->csi != NULL) {
+        if (p->port == ESP_CAM_SENSOR_MIPI_CSI && config->csi != NULL && !csi_found) {
             esp_cam_sensor_config_t cfg;
             esp_cam_sensor_device_t *cam_dev;
 
@@ -215,11 +221,14 @@ esp_err_t esp_video_init(const esp_video_init_config_t *config)
             }
 
             cfg.reset_pin = config->csi->reset_pin, cfg.pwdn_pin = config->csi->pwdn_pin,
+            csi_tried = true;
             cam_dev = (*(p->detect))((void *)&cfg);
             if (!cam_dev) {
-                ESP_LOGE(TAG, "failed to detect MIPI-CSI camera");
-                return ESP_FAIL;
+                ESP_LOGW(TAG, "no MIPI-CSI camera at SCCB address 0x%x, trying the next driver", p->sccb_addr);
+                esp_sccb_del_i2c_io(cfg.sccb_handle);
+                continue;
             }
+            csi_found = true;
 
             ret = esp_video_create_csi_video_device(cam_dev);
             if (ret != ESP_OK) {
@@ -268,6 +277,13 @@ esp_err_t esp_video_init(const esp_video_init_config_t *config)
         }
 #endif
     }
+
+#if CONFIG_ESP_VIDEO_ENABLE_MIPI_CSI_VIDEO_DEVICE
+    if (csi_tried && !csi_found) {
+        ESP_LOGE(TAG, "failed to detect MIPI-CSI camera");
+        return ESP_FAIL;
+    }
+#endif
 
 #if CONFIG_ESP_VIDEO_ENABLE_HW_H264_VIDEO_DEVICE
     ret = esp_video_create_h264_video_device(true);

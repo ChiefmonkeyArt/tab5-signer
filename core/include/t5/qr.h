@@ -13,7 +13,8 @@ class QrReader {
     QrReader();
     ~QrReader();
     // Finds QR codes in an 8-bit grayscale image. Mirrored codes are tried too.
-    std::vector<std::string> decode(const uint8_t* gray, int w, int h);
+    // `seen` (optional) gets how many QR-like shapes were found, readable or not.
+    std::vector<std::string> decode(const uint8_t* gray, int w, int h, int* seen = nullptr);
 
    private:
     ::quirc* q_ = nullptr;
@@ -21,6 +22,9 @@ class QrReader {
 };
 
 // RGB565 (little endian) to grayscale, shrinking by `step` in both directions.
-void rgb565_to_gray(const uint16_t* src, int w, int h, int step, uint8_t* dst);
+void rgb565_to_gray(const uint16_t* src, int w, int h, int step, uint8_t* dst, bool swap_bytes = false);
+// Mean absolute difference between neighbouring pixels on a few rows: real
+// pictures are smooth, so the right RGB565 byte order gives the lower value.
+int rgb565_roughness(const uint16_t* src, int w, int h, bool swap_bytes);
 
 }  // namespace t5

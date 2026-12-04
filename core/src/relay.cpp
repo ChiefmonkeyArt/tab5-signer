@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <deque>
+#include <system_error>
 
 #include "t5/platform.h"
 #include "t5/ws.h"
@@ -16,6 +17,9 @@ struct RelayPool::Conn {
     std::mutex mu;
     std::deque<std::string> outbox;
     std::string last_error;
+    // NIP-42 state for the current connection only.
+    bool auth_sent = false;
+    std::string auth_id;
 };
 
 RelayPool::RelayPool() { seen_.resize(512); }
@@ -50,8 +54,13 @@ void RelayPool::set_relays(const std::vector<std::string>& urls) {
             if (have) continue;
             auto c = std::make_shared<Conn>();
             c->url = u;
+            try {
+                c->th = std::thread([this, c] { run(c); });
+            } catch (const std::system_error&) {
+                // Out of memory for another thread: skip this relay rather than crash.
+                continue;
+            }
             conns_.push_back(c);
-            c->th = std::thread([this, c] { run(c); });
         }
     }
     for (auto& c : drop)
@@ -145,6 +154,18 @@ void RelayPool::dispatch(Conn& c, const std::string& msg) {
         const cJSON* ok = cJSON_GetArrayItem(j.get(), 2);
         const cJSON* m = cJSON_GetArrayItem(j.get(), 3);
         std::string msg = cJSON_IsString(m) ? m->valuestring : "";
+        bool is_auth = false;
+        if (cJSON_IsString(id)) {
+            std::lock_guard<std::mutex> l(c.mu);
+            is_auth = !c.auth_id.empty() && c.auth_id == id->valuestring;
+        }
+        if (is_auth) {
+            if (cJSON_IsFalse(ok))
+                T5LOG("relay", "%s refused login (%s); using it without login", c.url.c_str(), msg.c_str());
+            else
+                T5LOG("relay", "%s: logged in", c.url.c_str());
+            return;
+        }
         if (cJSON_IsFalse(ok)) T5LOG("relay", "%s rejected event: %s", c.url.c_str(), msg.c_str());
         if (on_ok_ && cJSON_IsString(id)) on_ok_(c.url, id->valuestring, cJSON_IsTrue(ok), msg);
     } else if (type == "EOSE") {
@@ -153,10 +174,19 @@ void RelayPool::dispatch(Conn& c, const std::string& msg) {
     } else if (type == "AUTH") {
         const cJSON* ch = cJSON_GetArrayItem(j.get(), 1);
         Event a;
+        {
+            // Log in once per connection. Answering every challenge (and
+            // resubscribing each time) loops forever on relays that refuse
+            // the login and then challenge again.
+            std::lock_guard<std::mutex> l(c.mu);
+            if (c.auth_sent) return;
+            c.auth_sent = true;
+        }
         if (!on_auth_ || !cJSON_IsString(ch) || !on_auth_(c.url, ch->valuestring, a)) return;
         // Authenticate, then ask again for anything the relay refused before.
         std::lock_guard<std::mutex> l(mu_);
         std::lock_guard<std::mutex> l2(c.mu);
+        c.auth_id = a.id;
         c.outbox.push_front("[\"AUTH\"," + a.to_json() + "]");
         for (auto& s : subs_) c.outbox.push_back(req_msg(s.first, s.second));
     }
@@ -165,6 +195,10 @@ void RelayPool::dispatch(Conn& c, const std::string& msg) {
 void RelayPool::run(std::shared_ptr<Conn> c) {
     WsClient ws;
     uint32_t backoff = 1000;
+    // Log a failing relay once, then only when the reason changes or every
+    // 10th try, so a relay that is down doesn't flood the console.
+    std::string logged_err;
+    unsigned fails = 0;
     while (!c->stop) {
         std::string err;
         if (!ws.connect(c->url, 10000, err)) {
@@ -172,7 +206,12 @@ void RelayPool::run(std::shared_ptr<Conn> c) {
                 std::lock_guard<std::mutex> l(c->mu);
                 c->last_error = err;
             }
-            T5LOG("relay", "%s: %s (retry in %us)", c->url.c_str(), err.c_str(), unsigned(backoff / 1000));
+            ++fails;
+            if (err != logged_err || fails % 10 == 0) {
+                T5LOG("relay", "%s: %s (try %u, retry in %us)", c->url.c_str(), err.c_str(), fails,
+                      unsigned(backoff / 1000));
+                logged_err = err;
+            }
             for (uint32_t w = 0; w < backoff && !c->stop; w += 100) platform_sleep_ms(100);
             backoff = std::min<uint32_t>(backoff * 2, 60000);
             continue;
@@ -182,6 +221,8 @@ void RelayPool::run(std::shared_ptr<Conn> c) {
         {
             std::lock_guard<std::mutex> l(c->mu);
             c->last_error.clear();
+            c->auth_sent = false;
+            c->auth_id.clear();
             // Replay subscriptions first; drop stale REQ/CLOSE from the outbox.
             std::deque<std::string> keep;
             for (auto& m : c->outbox)
@@ -192,7 +233,12 @@ void RelayPool::run(std::shared_ptr<Conn> c) {
             std::lock_guard<std::mutex> l(mu_);
             for (auto& s : subs_) ws.send_text(req_msg(s.first, s.second));
         }
-        T5LOG("relay", "%s: connected", c->url.c_str());
+        if (fails)
+            T5LOG("relay", "%s: connected after %u failed tries", c->url.c_str(), fails);
+        else
+            T5LOG("relay", "%s: connected", c->url.c_str());
+        fails = 0;
+        logged_err.clear();
         uint64_t last_rx = platform_millis();
         while (!c->stop && ws.is_open()) {
             for (;;) {

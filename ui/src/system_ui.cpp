@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <thread>
 
@@ -301,6 +302,8 @@ void show_selftest() {
 
 // Touch: every cell turns green when a finger passes over it.
 static constexpr int TC = 6, TR = 10;
+static lv_point_t touch_start;
+static bool touch_moved = false;
 static void show_touch_test() {
     lv_obj_t* s = screen();
     lv_obj_t* grid = lv_obj_create(s);
@@ -318,7 +321,7 @@ static void show_touch_test() {
         lv_obj_set_style_radius(cell, 10, 0);
         lv_obj_remove_flag(cell, LV_OBJ_FLAG_CLICKABLE);
     }
-    lv_obj_t* hint = label(s, "Draw over every square.\nLong-press to finish.", &lv_font_montserrat_28, TEXT);
+    lv_obj_t* hint = label(s, "Draw over every square.\nThen hold one finger still to finish.", &lv_font_montserrat_28, TEXT);
     lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_center(hint);
     lv_obj_remove_flag(hint, LV_OBJ_FLAG_CLICKABLE);
@@ -332,12 +335,23 @@ static void show_touch_test() {
             if (cx < 0 || cy < 0 || cx >= TC || cy >= TR) return;
             lv_obj_t* cell = lv_obj_get_child(g, cy * TC + cx);
             if (cell) lv_obj_set_style_bg_color(cell, GOOD, 0);
+            touch_moved |= std::abs(p.x - touch_start.x) > 40 || std::abs(p.y - touch_start.y) > 40;
             touch();
         },
         LV_EVENT_PRESSING, nullptr);
     lv_obj_add_event_cb(
         grid,
+        [](lv_event_t*) {
+            lv_indev_get_point(lv_indev_active(), &touch_start);
+            touch_moved = false;
+        },
+        LV_EVENT_PRESSED, nullptr);
+    lv_obj_add_event_cb(
+        grid,
         [](lv_event_t* e) {
+            // A slow swipe also lasts long enough to count as a long press; only a
+            // finger held still finishes the test.
+            if (touch_moved) return;
             lv_obj_t* g = static_cast<lv_obj_t*>(lv_event_get_current_target(e));
             int done = 0;
             for (int i = 0; i < TC * TR; i++)
